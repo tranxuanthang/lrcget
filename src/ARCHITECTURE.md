@@ -115,6 +115,7 @@ Shared fields are `export_txt`, `export_lrc`, and `export_embedded`. `auto_expor
 
 - Props/context: `audioSource` (playback source), `lyricsfile` (editing target), `trackId` (save behavior)
 - Instrumental mode: toggle via `PlainLyricsEmptyState.vue` / `SyncedLyricsEmptyState.vue`
+- LRC import/paste: **Import LRC file** and **Paste LRC content** in `SyncedLyricsEmptyState.vue` go through `parseLrcLines()` (`utils/lyricsfile.js`), which also reads Enhanced LRC inline word timestamps (`[00:12.00]<00:12.00>The <00:12.50>club`) into word timings; a trailing word timestamp with no text becomes the line end time
 - Publish/export: handled by `useEditLyricsV2Publish.js` and `useEditLyricsV2Export.js`
 - Publish/flag write retries: on explicit 429/503, Rust retries up to 3 times with a fresh challenge/PoW token. The progress table shows `Retrying...` during the wait; the payload is never replayed with the same one-time token.
 - Synced lines: multi-line selection via drag and Ctrl/Cmd+click, with floating bulk rewind/forward/delete toolbar

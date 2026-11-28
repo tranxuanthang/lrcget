@@ -51,6 +51,71 @@ const parseLrcTimestamp = token => {
   return (minutes * 60 + seconds) * 1000 + fractionMs
 }
 
+const ENHANCED_LRC_WORD_TAG = /<(\d{2}:\d{2}[.:]\d{2,3})>/g
+
+/**
+ * Parse the content of an Enhanced LRC (A2 extension) line, where each word is
+ * preceded by an inline `<mm:ss.xx>` timestamp, into word timings.
+ *
+ * Whitespace around the tags is collapsed into a single space so that every
+ * word carries its trailing space (except the last one) and the words join
+ * back into the line text. A tag that is not followed by any text (typically
+ * the last one on the line) marks when the previous word ends; when it closes
+ * the line it becomes the line end time.
+ *
+ * Returns null when the content has no inline word timestamps.
+ */
+const parseEnhancedLrcWords = (content, lineStartMs) => {
+  const tags = [...content.matchAll(ENHANCED_LRC_WORD_TAG)]
+  if (tags.length === 0) {
+    return null
+  }
+
+  const segments = [{ startMs: lineStartMs, text: content.slice(0, tags[0].index) }]
+  tags.forEach((tag, index) => {
+    const textStart = tag.index + tag[0].length
+    const textEnd = index + 1 < tags.length ? tags[index + 1].index : content.length
+    segments.push({
+      startMs: parseLrcTimestamp(tag[1]),
+      text: content.slice(textStart, textEnd),
+    })
+  })
+
+  const words = []
+  let hasPendingSpace = false
+  let endMs
+
+  segments.forEach(({ startMs, text }) => {
+    const wordText = text.trim()
+
+    if (!wordText) {
+      hasPendingSpace = hasPendingSpace || text.length > 0
+      endMs = startMs
+      return
+    }
+
+    if (words.length > 0 && (hasPendingSpace || /^\s/.test(text))) {
+      words[words.length - 1].text += ' '
+    }
+
+    words.push({ text: wordText, start_ms: startMs })
+    hasPendingSpace = /\s$/.test(text)
+    endMs = undefined
+  })
+
+  if (words.length === 0) {
+    return { text: '', words: [], endMs: undefined }
+  }
+
+  const lastWord = words[words.length - 1]
+
+  return {
+    text: words.map(word => word.text).join(''),
+    words,
+    endMs: endMs !== undefined && endMs >= lastWord.start_ms ? endMs : undefined,
+  }
+}
+
 export const parseLrcLines = syncedLyrics => {
   const normalized = normalizeLrcText(syncedLyrics)
   if (!normalized) {
@@ -70,8 +135,20 @@ export const parseLrcLines = syncedLyrics => {
         return null
       }
 
+      const content = match[2] || ''
+      const enhanced = parseEnhancedLrcWords(content, startMs)
+
+      if (enhanced) {
+        return {
+          text: enhanced.text,
+          start_ms: startMs,
+          words: enhanced.words,
+          ...(enhanced.endMs === undefined ? {} : { end_ms: enhanced.endMs }),
+        }
+      }
+
       return {
-        text: (match[2] || '').trim(),
+        text: content.trim(),
         start_ms: startMs,
         words: [],
       }
@@ -80,7 +157,7 @@ export const parseLrcLines = syncedLyrics => {
 
   return parsed.map((line, index) => ({
     ...line,
-    end_ms: parsed[index + 1]?.start_ms,
+    end_ms: line.end_ms ?? parsed[index + 1]?.start_ms,
   }))
 }
 
