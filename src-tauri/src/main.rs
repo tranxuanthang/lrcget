@@ -1967,6 +1967,87 @@ mod auto_export_tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[test]
+    fn embedded_mp3_keeps_line_timestamps_next_to_sylt() {
+        use export::{ExportFormat::Embedded, ExportStatus};
+        use lofty::config::ParseOptions;
+        use lofty::file::AudioFile;
+        use lofty::id3::v2::{Frame, FrameFlags, FrameId, Id3v2Tag, SynchronizedTextFrame};
+        use lofty::mpeg::MpegFile;
+
+        let directory =
+            std::env::temp_dir().join(format!("lrcget-embed-synced-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        // Reads the raw ID3v2 tag back, which keeps the binary SYLT frame visible.
+        let embed = |name: &str, content: &str| -> Id3v2Tag {
+            let path = directory.join(name);
+            std::fs::write(&path, include_bytes!("../tests/fixtures/embedding.mp3")).unwrap();
+            let parsed = lyricsfile::parse_lyricsfile(content).unwrap();
+            let result = export::export_track(&test_track(&path), &parsed, &[Embedded]);
+            assert!(
+                matches!(result[0].status, ExportStatus::Success),
+                "{result:?}"
+            );
+            let mut file = std::fs::File::open(&path).unwrap();
+            MpegFile::read_from(&mut file, ParseOptions::new())
+                .unwrap()
+                .id3v2()
+                .unwrap()
+                .clone()
+        };
+        let uslt_text = |tag: &Id3v2Tag| match tag.get(&FrameId::new("USLT").unwrap()).unwrap() {
+            Frame::UnsynchronizedText(frame) => frame.content.to_string(),
+            frame => panic!("unexpected USLT frame: {frame:?}"),
+        };
+        let build = |synced: Option<&str>| {
+            lyricsfile::build_lyricsfile(
+                &lyricsfile::LyricsfileTrackMetadata::new("Song", "Album", "Artist", 1.0),
+                Some("embed-test-line"),
+                synced,
+            )
+            .unwrap()
+        };
+
+        // Most players never read SYLT, so USLT carries the same line-timed text as the LRC export.
+        let synced = embed("synced.MP3", &build(Some("[00:01.00] embed-test-line")));
+        assert_eq!(uslt_text(&synced), "[00:01.00] embed-test-line\n");
+        // SYLT still holds the structured timing for the players that support it.
+        let sylt = match synced.get(&FrameId::new("SYLT").unwrap()).unwrap() {
+            Frame::Binary(frame) => {
+                SynchronizedTextFrame::parse(frame.data.as_ref(), FrameFlags::default()).unwrap()
+            }
+            frame => panic!("unexpected SYLT frame: {frame:?}"),
+        };
+        assert_eq!(sylt.content, vec![(1_000, "embed-test-line".to_string())]);
+
+        // Word-synced lyrics are embedded with line timing only, just like the LRC export.
+        let word_synced = "\
+version: '1.0'
+metadata:
+  title: Song
+  artist: Artist
+  instrumental: false
+lines:
+- text: embed-test-line
+  start_ms: 1000
+  words:
+  - { text: 'embed-test-', start_ms: 1000, end_ms: 1200 }
+  - { text: line, start_ms: 1200, end_ms: 1400 }
+";
+        assert_eq!(
+            uslt_text(&embed("words.MP3", word_synced)),
+            "[00:01.00] embed-test-line\n"
+        );
+
+        // Plain-only lyrics are embedded as plain text.
+        assert_eq!(
+            uslt_text(&embed("plain.MP3", &build(None))),
+            "embed-test-line"
+        );
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     fn test_track(path: &std::path::Path) -> PersistentTrack {
         PersistentTrack {
             id: 1,

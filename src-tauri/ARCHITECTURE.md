@@ -217,6 +217,15 @@ pub struct ExportResult {
 - `export_track_format()` - Export to a specific format
 - `embed_lyrics()` - Embed lyrics into MP3 (ID3v2 USLT/SYLT) or FLAC (Vorbis comments)
 
+**Embedded lyric layout:** Embedded lyrics carry the same line-level timing as the `.lrc` export whenever the track has synced lyrics (word-synced lyricsfiles are embedded with line timing only).
+
+| Format | Timed lyrics available | Plain-only lyrics |
+|--------|------------------------|-------------------|
+| MP3 | `SYLT` holds the structured `(timestamp, line)` entries; `USLT` holds the same line-timed LRC text as the `.lrc` export | `USLT` holds plain text, no `SYLT` |
+| FLAC | `LYRICS` holds the LRC text, `UNSYNCEDLYRICS` holds plain text | `UNSYNCEDLYRICS` holds plain text |
+
+MP3 `USLT` keeps the LRC timestamps because few players read `SYLT` (foobar2000 ignores it), while many sync `USLT` text that contains LRC timestamps themselves. `uslt_lyrics()` in `export.rs` picks that text and leaves instrumental tracks unchanged. Players that only read `USLT` without parsing LRC timestamps display those raw timestamps.
+
 **Note:** Sidecar exports retain their existing semantics: overwrite the selected target and attempt to delete the opposite extension before writing available content. Unavailable formats skip before deletion. Bulk export runs TXT, LRC, then embedded, so both successful sidecar operations normally leave only LRC. Failures do not roll back filesystem changes. Embedded exports use the existing `lofty` MP3/FLAC writers. The shared format boundary reports unsupported extensions as `Skipped` before touching the file. Both manual commands and automatic export use `export_track_with_embed_gate`, reading current `try_embed_lyrics` immediately before each embedded operation (read failures deny embedding). A disabled gate produces a format-level skip, including embed-only batches whose gate was disabled after submission; successful internal downloads retain their success string. Preference submission rejects zero effective formats and ignores embedded-choice updates while the gate is disabled. Supported-writer edge cases remain unchanged: MP3 requires an existing primary tag; FLAC without Vorbis comments currently performs no tag update.
 
 ### LRC Parser (`parser/lrc.rs`)
