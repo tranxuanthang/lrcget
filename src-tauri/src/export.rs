@@ -307,6 +307,20 @@ fn embed_lyrics_flac(track_path: &str, plain_lyrics: &str, synced_lyrics: &str) 
     Ok(())
 }
 
+/// Text stored in the USLT frame
+///
+/// Almost no player reads the SYLT frame (foobar2000 ignores it), while many sync the USLT text
+/// themselves when it carries LRC timestamps. Storing the same line-timed text as the `.lrc`
+/// export in USLT gives embedded lyrics the same level of syncing in those players. SYLT is still
+/// written for the players that support it. Plain-only lyrics and instrumental tracks are unchanged.
+fn uslt_lyrics<'a>(plain_lyrics: &'a str, synced_lyrics: &'a str) -> &'a str {
+    if synced_lyrics.is_empty() || crate::lyricsfile::is_instrumental_lyrics(synced_lyrics) {
+        plain_lyrics
+    } else {
+        synced_lyrics
+    }
+}
+
 /// Embed lyrics into MP3 file using ID3v2 tags
 fn embed_lyrics_mp3(track_path: &str, plain_lyrics: &str, synced_lyrics: &str) -> Result<()> {
     use lofty::file::TaggedFileExt;
@@ -338,7 +352,8 @@ fn embed_lyrics_mp3(track_path: &str, plain_lyrics: &str, synced_lyrics: &str) -
     }
 
     // Insert unsynchronized lyrics (USLT)
-    insert_uslt_frame(&mut id3v2, plain_lyrics).context("Failed to insert USLT frame")?;
+    insert_uslt_frame(&mut id3v2, uslt_lyrics(plain_lyrics, synced_lyrics))
+        .context("Failed to insert USLT frame")?;
     // Insert synchronized lyrics (SYLT)
     insert_sylt_frame(&mut id3v2, synced_lyrics).context("Failed to insert SYLT frame")?;
 
@@ -461,6 +476,24 @@ mod tests {
         assert_eq!(
             generate_lrc_content(&instrumental),
             Some("[au: instrumental]".to_string())
+        );
+    }
+
+    #[test]
+    fn test_uslt_lyrics_prefers_timestamped_text() {
+        let synced = "[00:01.00] Line 1\n[00:02.00] Line 2\n";
+
+        // Timed lyrics keep their LRC timestamps so players that ignore SYLT can sync them.
+        assert_eq!(uslt_lyrics("Line 1\nLine 2", synced), synced);
+
+        // Plain-only lyrics are stored unchanged.
+        assert_eq!(uslt_lyrics("Line 1", ""), "Line 1");
+
+        // Instrumental tracks keep their plain text instead of the LRC instrumental marker.
+        assert_eq!(uslt_lyrics("", "[au: instrumental]"), "");
+        assert_eq!(
+            uslt_lyrics("instrumental", "[au: instrumental]"),
+            "instrumental"
         );
     }
 }
