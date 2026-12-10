@@ -1967,6 +1967,52 @@ mod auto_export_tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[test]
+    fn flac_embedding_preserves_synced_lyrics_timestamps() {
+        use export::{ExportFormat, ExportStatus};
+        use lofty::{config::ParseOptions, file::AudioFile, flac::FlacFile};
+
+        let plain = "Primera línea\nSegunda línea";
+        let synced = "[00:01.00] Primera línea\n[00:03.50] Segunda línea";
+        let content = lyricsfile::build_lyricsfile(
+            &lyricsfile::LyricsfileTrackMetadata::new("Song", "Album", "Artist", 5.0),
+            Some(plain),
+            Some(synced),
+        )
+        .unwrap();
+        let parsed = lyricsfile::parse_lyricsfile(&content).unwrap();
+
+        let directory =
+            std::env::temp_dir().join(format!("lrcget-synced-flac-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("song.flac");
+        std::fs::write(&path, include_bytes!("../tests/fixtures/embedding.flac")).unwrap();
+
+        let track = test_track(&path);
+        let results = export::export_track(
+            &track,
+            &parsed,
+            &[ExportFormat::Lrc, ExportFormat::Embedded],
+        );
+        let sidecar = std::fs::read_to_string(path.with_extension("lrc"));
+        let flac = FlacFile::read_from(
+            &mut std::fs::File::open(&path).unwrap(),
+            ParseOptions::default(),
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+
+        for result in &results {
+            assert!(matches!(result.status, ExportStatus::Success), "{result:?}");
+        }
+        let expected_lrc = format!("{synced}\n");
+        assert_eq!(parsed.synced_lyrics.as_deref(), Some(expected_lrc.as_str()));
+        assert_eq!(sidecar.unwrap(), expected_lrc);
+        let flac = flac.unwrap();
+        let tags = flac.vorbis_comments().unwrap();
+        assert_eq!(tags.get("LYRICS"), Some(expected_lrc.as_str()));
+        assert_eq!(tags.get("UNSYNCEDLYRICS"), Some(plain));
+    }
+
     fn test_track(path: &std::path::Path) -> PersistentTrack {
         PersistentTrack {
             id: 1,
