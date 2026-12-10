@@ -1,9 +1,9 @@
+use crate::{lyricsfile::INSTRUMENTAL_LRC, parser::lrc::parse_lrc};
 use anyhow::Result;
 use lofty::error::LoftyError;
-use lofty::file::AudioFile;
-use lofty::file::TaggedFileExt;
+use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::read_from_path;
-use lofty::tag::Accessor;
+use lofty::tag::{Accessor, ItemKey, TagType};
 use std::path::Path;
 use thiserror::Error;
 
@@ -20,7 +20,7 @@ pub struct TrackMetadata {
     pub track_number: Option<u32>,
 }
 
-/// Lyrics information from external files
+/// Lyrics information from sidecar files or embedded FLAC tags.
 #[derive(Debug, Clone, Default)]
 pub struct LyricsInfo {
     pub txt_lyrics: Option<String>,
@@ -43,6 +43,10 @@ pub enum MetadataError {
 impl TrackMetadata {
     /// Extract metadata from an audio file path
     pub fn from_path(path: &Path) -> Result<Self, MetadataError> {
+        Self::from_tagged_file(path, &read_audio(path)?)
+    }
+
+    fn from_tagged_file(path: &Path, tagged_file: &TaggedFile) -> Result<Self, MetadataError> {
         let file_path = path.display().to_string();
         let file_name = path
             .file_name()
@@ -50,18 +54,11 @@ impl TrackMetadata {
             .map(|s| s.to_owned())
             .unwrap_or_default();
 
-        // Parse audio file
-        let tagged_file = read_from_path(&file_path).map_err(|e| MetadataError::ParseFailed {
-            path: file_path.clone(),
-            source: e,
-        })?;
-
         let tag = tagged_file
             .primary_tag()
             .ok_or_else(|| MetadataError::NoPrimaryTag {
                 path: file_path.clone(),
-            })?
-            .to_owned();
+            })?;
 
         let properties = tagged_file.properties();
 
@@ -138,10 +135,37 @@ impl LyricsInfo {
     }
 }
 
+fn read_audio(path: &Path) -> Result<TaggedFile, MetadataError> {
+    read_from_path(path).map_err(|source| MetadataError::ParseFailed {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
 /// Convenience function to extract both metadata and lyrics
 pub fn extract_track_info(path: &Path) -> Result<(TrackMetadata, LyricsInfo), MetadataError> {
-    let metadata = TrackMetadata::from_path(path)?;
-    let lyrics = LyricsInfo::from_path(path);
+    let tagged_file = read_audio(path)?;
+    let metadata = TrackMetadata::from_tagged_file(path, &tagged_file)?;
+    let mut lyrics = LyricsInfo::from_path(path);
+
+    if lyrics.lrc_lyrics.is_none() && tagged_file.file_type() == FileType::Flac {
+        if let Some(tag) = tagged_file.tag(TagType::VorbisComments) {
+            lyrics.lrc_lyrics = tag
+                .get_string(ItemKey::Lyrics)
+                .filter(|text| {
+                    text.trim().eq_ignore_ascii_case(INSTRUMENTAL_LRC)
+                        || !parse_lrc(text).timed_lines.is_empty()
+                })
+                .map(str::to_owned);
+            if lyrics.txt_lyrics.is_none() {
+                lyrics.txt_lyrics = tag
+                    .get_string(ItemKey::UnsyncLyrics)
+                    .filter(|text| !text.trim().is_empty())
+                    .map(str::to_owned);
+            }
+        }
+    }
+
     Ok((metadata, lyrics))
 }
 
@@ -154,5 +178,83 @@ pub fn is_instrumental_lyrics(lrc_lyrics: &Option<String>) -> bool {
             re.is_match(lyrics)
         }
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lofty::{config::WriteOptions, flac::FlacFile};
+    use std::{fs, path::PathBuf};
+
+    const SYNCED: &str = "[00:01.00]First line\n[00:03.50]Second line";
+    const PLAIN: &str = "First line\nSecond line";
+
+    struct FlacFixture(PathBuf);
+
+    impl FlacFixture {
+        fn new(synced: &str, plain: &str) -> Self {
+            let directory =
+                std::env::temp_dir().join(format!("lrcget-import-{:016x}", fastrand::u64(..)));
+            fs::create_dir(&directory).unwrap();
+            let fixture = Self(directory.join("song.flac"));
+            fs::write(
+                &fixture.0,
+                include_bytes!("../../tests/fixtures/embedding.flac"),
+            )
+            .unwrap();
+            let mut flac =
+                FlacFile::read_from(&mut fs::File::open(&fixture.0).unwrap(), Default::default())
+                    .unwrap();
+            let tags = flac.vorbis_comments_mut().unwrap();
+            tags.insert("ARTIST".to_owned(), "Artist".to_owned());
+            tags.insert("ALBUM".to_owned(), "Album".to_owned());
+            tags.insert("LYRICS".to_owned(), synced.to_owned());
+            tags.insert("UNSYNCEDLYRICS".to_owned(), plain.to_owned());
+            flac.save_to_path(&fixture.0, WriteOptions::default())
+                .unwrap();
+            fixture
+        }
+    }
+
+    impl Drop for FlacFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn imports_embedded_flac_lyrics_and_prefers_sidecars() {
+        let fixture = FlacFixture::new(SYNCED, PLAIN);
+        let (_, lyrics) = extract_track_info(&fixture.0).unwrap();
+        assert_eq!(lyrics.lrc_lyrics.as_deref(), Some(SYNCED));
+        assert_eq!(lyrics.txt_lyrics.as_deref(), Some(PLAIN));
+
+        fs::write(fixture.0.with_extension("lrc"), "[00:02.00]Sidecar").unwrap();
+        let (_, lyrics) = extract_track_info(&fixture.0).unwrap();
+        assert_eq!(lyrics.lrc_lyrics.as_deref(), Some("[00:02.00]Sidecar"));
+        assert_eq!(lyrics.txt_lyrics, None);
+
+        fs::remove_file(fixture.0.with_extension("lrc")).unwrap();
+        fs::write(fixture.0.with_extension("txt"), "Sidecar text").unwrap();
+        let (_, lyrics) = extract_track_info(&fixture.0).unwrap();
+        assert_eq!(lyrics.lrc_lyrics.as_deref(), Some(SYNCED));
+        assert_eq!(lyrics.txt_lyrics.as_deref(), Some("Sidecar text"));
+    }
+
+    #[test]
+    fn falls_back_to_plain_flac_lyrics_without_valid_timestamps() {
+        let fixture = FlacFixture::new("[invalid]Not timed", PLAIN);
+        let (_, lyrics) = extract_track_info(&fixture.0).unwrap();
+        assert_eq!(lyrics.lrc_lyrics, None);
+        assert_eq!(lyrics.txt_lyrics.as_deref(), Some(PLAIN));
+    }
+
+    #[test]
+    fn imports_embedded_flac_instrumental_marker() {
+        let fixture = FlacFixture::new(INSTRUMENTAL_LRC, "");
+        let (_, lyrics) = extract_track_info(&fixture.0).unwrap();
+        assert!(is_instrumental_lyrics(&lyrics.lrc_lyrics));
+        assert_eq!(lyrics.txt_lyrics, None);
     }
 }

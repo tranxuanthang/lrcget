@@ -126,6 +126,8 @@ trait ServiceAccess {
    - **Metadata**: mtime+size only - faster, may duplicate on metadata changes
 5. Delete remaining "pending" tracks
 
+For a new track, the scanner prefers a matching saved Lyricsfile, followed by adjacent `.lrc` and `.txt` files. For FLAC tracks without an adjacent `.lrc`, it also accepts synchronized lines or the instrumental marker in the Vorbis `LYRICS` tag. If there is no `.txt`, it reads plain text from `UNSYNCEDLYRICS`. The scanner reads these tags from the same metadata parse.
+
 **Performance:** 100K files HDD ~30-90s faster, SSD ~5-10s faster; Memory ~10MB vs ~200MB old
 
 ### FTS5 Search

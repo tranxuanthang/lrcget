@@ -26,9 +26,8 @@ pub struct ParsedLrc {
 
 /// Regex for parsing timestamp tags: [mm:ss.xxx] or [mm:ss.xx] or [mm:ss.x]
 /// Supports 1-3 digits after the decimal point (centiseconds to milliseconds)
-static TIMESTAMP_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\[(\d{1,2}):(\d{1,2})\.(\d{1,3})\]").unwrap()
-});
+static TIMESTAMP_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[([0-9]{1,2}):([0-9]{1,2})\.([0-9]{1,3})\]").unwrap());
 
 /// Regex for parsing ID tags: [key:value]
 static ID_TAG_RE: LazyLock<Regex> =
@@ -153,6 +152,12 @@ pub fn format_timestamp(timestamp_ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamp_pattern_requires_ascii_digits() {
+        assert!(TIMESTAMP_RE.is_match("[00:01.50]"));
+        assert!(!TIMESTAMP_RE.is_match("[00:01.\u{0665}\u{0660}]"));
+    }
 
     #[test]
     fn test_parse_simple_lrc() {
