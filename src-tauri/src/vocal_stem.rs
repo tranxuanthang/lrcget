@@ -179,7 +179,11 @@ async fn run_demucs_command(
         .arg("--two-stems=vocals")
         .arg("-o")
         .arg(out_dir)
-        .arg(source_path);
+        .arg(source_path)
+        // Python defaults stdout to the Windows ANSI codepage (cp1252) when piped,
+        // so demucs crashes printing track names with non-Latin-1 characters.
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1");
 
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
