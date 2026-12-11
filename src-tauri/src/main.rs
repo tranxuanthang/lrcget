@@ -7,6 +7,8 @@ pub mod db;
 pub mod decoder;
 pub mod export;
 pub mod library;
+pub mod light_cues;
+pub mod cue_preview;
 pub mod lrclib;
 pub mod lyricsfile;
 pub mod parser;
@@ -1561,11 +1563,15 @@ fn resume_track(app_state: tauri::State<AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn seek_track(position: f64, app_state: tauri::State<AppState>) -> Result<(), String> {
+fn seek_track(
+    position: f64,
+    keep_paused: Option<bool>,
+    app_state: tauri::State<AppState>,
+) -> Result<(), String> {
     let mut player_guard = app_state.player.lock().map_err(|e| e.to_string())?;
 
     if let Some(ref mut player) = *player_guard {
-        player.seek(position);
+        player.seek_keeping_state(position, keep_paused.unwrap_or(false));
     }
 
     Ok(())
@@ -1668,6 +1674,87 @@ async fn separate_vocals(file_path: String, app_handle: AppHandle) -> Result<Str
         .map(|path| path.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+fn get_light_cues_folder(app_handle: AppHandle) -> Option<String> {
+    light_cues::get_folder(&app_handle)
+}
+
+#[tauri::command]
+fn set_light_cues_folder(folder: Option<String>, app_handle: AppHandle) -> Result<(), String> {
+    light_cues::set_folder(&app_handle, folder)
+}
+
+#[tauri::command]
+fn load_light_cues(
+    artist: String,
+    title: String,
+    app_handle: AppHandle,
+) -> Result<Option<String>, String> {
+    light_cues::load(&app_handle, &artist, &title)
+}
+
+#[tauri::command]
+fn save_light_cues(
+    artist: String,
+    title: String,
+    content: String,
+    app_handle: AppHandle,
+) -> Result<String, String> {
+    light_cues::save(&app_handle, &artist, &title, &content)
+}
+
+#[tauri::command]
+fn set_cue_preview(
+    enabled: bool,
+    host: String,
+    port: u16,
+    sections: Vec<cue_preview::PreviewSection>,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    cue_preview::set(&app_handle, enabled, &host, port, sections)
+}
+
+#[tauri::command]
+fn get_cue_preview_status() -> cue_preview::PreviewStatus {
+    cue_preview::status()
+}
+
+#[tauri::command]
+fn get_cue_stems(
+    file_path: String,
+    app_handle: AppHandle,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    light_cues::existing_stems(&app_handle, &file_path)
+}
+
+#[tauri::command]
+async fn separate_cue_stems(
+    file_path: String,
+    app_handle: AppHandle,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    light_cues::separate_all(&app_handle, &file_path).await
+}
+
+#[tauri::command]
+async fn generate_cue_beats(
+    file_path: String,
+    source: String,
+    start: f64,
+    end: f64,
+    sensitivity: Option<f64>,
+    app_handle: AppHandle,
+) -> Result<Vec<f64>, String> {
+    light_cues::generate_beats(
+        &app_handle,
+        &file_path,
+        &source,
+        start,
+        end,
+        sensitivity.unwrap_or(0.5),
+    )
+    .await
+}
+
 #[tokio::main]
 async fn main() {
     let builder = tauri::Builder::default()
@@ -1744,6 +1831,15 @@ async fn main() {
             segment_words,
             get_vocal_stem,
             separate_vocals,
+            get_light_cues_folder,
+            set_light_cues_folder,
+            load_light_cues,
+            save_light_cues,
+            generate_cue_beats,
+            get_cue_stems,
+            set_cue_preview,
+            get_cue_preview_status,
+            separate_cue_stems,
         ])
         .setup(|app| {
             let handle = app.handle();

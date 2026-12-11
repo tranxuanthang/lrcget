@@ -107,12 +107,19 @@ impl Player {
     }
 
     pub fn seek(&mut self, position: f64) {
+        self.seek_keeping_state(position, false);
+    }
+
+    /// Seeks; a paused sound resumes unless `keep_paused` is set.
+    pub fn seek_keeping_state(&mut self, position: f64, keep_paused: bool) {
         if let Some(ref mut sound_handle) = self.sound_handle {
             match sound_handle.state() {
                 PlaybackState::Playing => sound_handle.seek_to(position),
                 _ => {
                     sound_handle.seek_to(position);
-                    sound_handle.resume(Tween::default());
+                    if !keep_paused {
+                        sound_handle.resume(Tween::default());
+                    }
                 }
             }
         }

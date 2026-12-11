@@ -1,0 +1,1039 @@
+<template>
+  <BaseModal
+    :click-to-close="false"
+    :esc-to-close="false"
+    content-class="w-full h-[95vh] max-w-screen-lg"
+    body-class="grow"
+    :title="modalTitle"
+    @close="requestClose"
+  >
+    <template #titleLeft>
+      <div class="flex items-center gap-2">
+        <button
+          class="button text-sm h-8 px-4 rounded-full"
+          :class="folder ? 'button-primary' : 'button-disabled'"
+          :disabled="!folder"
+          :title="folder ? `Save to ${folder} (Ctrl+S)` : 'Choose a cues folder first'"
+          @click="save"
+        >
+          <ContentSave class="mr-1" /> Save<span v-if="dirty">*</span>
+        </button>
+        <button
+          class="button button-normal p-1.5 rounded-full text-sm h-8 w-8"
+          :title="
+            folder
+              ? `Cues folder: ${folder} (click to change)`
+              : 'Choose the cues folder (the youtube-music plugin\'s)'
+          "
+          @click="chooseFolder"
+        >
+          <FolderMusic class="text-base" :class="{ 'text-amber-500': !folder }" />
+        </button>
+      </div>
+    </template>
+
+    <template #titleRight>
+      <div class="flex items-center gap-1">
+        <button
+          class="button text-sm h-8 px-3 rounded-full"
+          :class="previewEnabled ? 'button-primary' : 'button-normal'"
+          :title="
+            previewEnabled
+              ? `Sending the cues to HyperHDR at ${previewTarget} while the song plays (click to stop)`
+              : 'Show the cues on HyperHDR while editing'
+          "
+          @click="previewEnabled = !previewEnabled"
+        >
+          <LightbulbOn class="mr-1" :class="{ 'text-yellow-300': previewEnabled }" /> HyperHDR
+        </button>
+        <input
+          v-if="previewEnabled"
+          v-model.lazy="previewTarget"
+          class="h-8 w-36 px-2 rounded-full text-xs font-mono bg-neutral-200 dark:bg-neutral-700 text-neutral-800 dark:text-neutral-200 outline-none"
+          title="HyperHDR address and cue port (HYPERHDR_CUE_PORT)"
+          spellcheck="false"
+        />
+        <span
+          v-if="previewEnabled && previewStatus"
+          class="text-[10px] leading-tight font-mono w-28"
+          :class="
+            previewStatus.lastError ? 'text-red-500' : 'text-neutral-500 dark:text-neutral-400'
+          "
+          :title="
+            previewStatus.lastError ||
+            'UDP packets sent to HyperHDR (sections sent) and the song time being sent'
+          "
+        >
+          <template v-if="previewStatus.lastError">send failed</template>
+          <template v-else>
+            {{ previewStatus.packets }} pkts · {{ previewStatus.windows }} win<br />
+            {{ previewStatus.playing ? '▶' : '⏸' }} {{ previewStatus.time.toFixed(2) }} s
+          </template>
+        </span>
+      </div>
+      <button
+        v-if="!hasFourStems"
+        class="button text-sm h-8 px-4 rounded-full"
+        :class="isSeparating ? 'button-disabled' : 'button-normal'"
+        :disabled="isSeparating"
+        title="Separate the song into drums, bass, vocals and other with Demucs"
+        @click="generateStems"
+      >
+        <CallSplit class="mr-1" :class="{ 'animate-pulse': isSeparating }" />
+        {{ isSeparating ? 'Generating stems…' : 'Generate stems' }}
+      </button>
+      <select
+        v-model="audioStem"
+        class="h-8 px-3 rounded-full text-sm bg-neutral-200 dark:bg-neutral-700 text-neutral-800 dark:text-neutral-200 outline-none cursor-pointer"
+        title="What to play and show in the spectrogram"
+      >
+        <option value="song">Song</option>
+        <option v-for="(label, key) in availableStems" :key="key" :value="key">{{ label }}</option>
+      </select>
+      <button
+        class="button button-normal p-1.5 rounded-full text-sm h-8 w-8 ml-1"
+        title="Keyboard shortcuts"
+        @click="showShortcuts = !showShortcuts"
+      >
+        <Keyboard class="text-base" />
+      </button>
+    </template>
+
+    <div class="grow flex flex-col gap-2 h-full min-h-0">
+      <div
+        class="toolbar bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700"
+      >
+        <EditLyricsV2PlayerBar
+          :status="isThisSource ? status : 'stopped'"
+          :duration="track?.duration || 0"
+          :progress="isThisSource ? progress || 0 : 0"
+          :playback-speed="playbackSpeed"
+          @play-toggle="resumeOrPlay"
+          @pause="pause"
+          @seek="seekTo"
+          @set-playback-speed="setPlaybackSpeed"
+        />
+      </div>
+
+      <div
+        v-if="showShortcuts"
+        class="text-xs text-neutral-600 dark:text-neutral-400 grid grid-cols-2 gap-x-6 gap-y-0.5 px-4 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700"
+      >
+        <div v-for="[keys, text] in SHORTCUTS" :key="keys">
+          <kbd class="font-mono font-bold">{{ keys }}</kbd> {{ text }}
+        </div>
+      </div>
+
+      <div class="grow overflow-hidden flex flex-col relative min-h-0">
+        <CueBeatLane
+          class="mt-2"
+          :section="selectedSection"
+          :file-path="spectrogramPath"
+          :spectrogram-label="audioStem === 'song' ? 'Song' : availableStems[audioStem]"
+          :progress="now"
+          :selected-beat="selectedBeat"
+          :can-generate="canGenerateSelected"
+          :generate-title="generateTitle"
+          :is-generating="isGenerating"
+          :tap-offset-ms="tapOffsetMs"
+          :sensitivity="sensitivity"
+          :last-color="lastColor"
+          @seek="seekTo"
+          @play="playSection(selectedIndex)"
+          @generate="generateBeats(selectedIndex)"
+          @clear="clearBeats"
+          @add-beat="addBeat"
+          @add-beat-at-playback="addBeatAtPlayback"
+          @move-beat="moveBeat"
+          @resize-beat="resizeBeat"
+          @select-beat="selectedBeat = $event"
+          @split="splitSection"
+          @move-edge="moveEdge"
+          @edge-drag-end="edgeDragEnd"
+          @set-beat-color="setBeatColor"
+          @set-all-beat-colors="setAllBeatColors"
+          @update:tap-offset-ms="tapOffsetMs = $event"
+          @update:sensitivity="sensitivity = $event"
+        />
+
+        <div class="flex-1 overflow-y-auto py-4 relative z-0">
+          <div
+            v-if="!sections.length"
+            class="h-full flex flex-col items-center justify-center gap-3 text-sm text-neutral-600 dark:text-neutral-400"
+          >
+            <p>No sections yet.</p>
+            <p class="text-center max-w-md">
+              Play the song and press <kbd class="font-bold">Space</kbd> where a part should be
+              emphasized, then <kbd class="font-bold">Shift+Space</kbd> where it ends. Choose the
+              beat type, then use the wand.
+            </p>
+            <button
+              class="button button-normal text-xs px-3 py-1 rounded-full"
+              @click="addSectionAt(now)"
+            >
+              <Plus class="mr-1" /> Add section at playback
+            </button>
+          </div>
+
+          <CueSectionRow
+            v-for="(section, index) in sections"
+            :key="section.id"
+            :section="section"
+            :index="index"
+            :is-active="index === selectedIndex"
+            :progress="now"
+            @select="selectSection"
+            @play="playSection"
+            @sync-start="syncStart"
+            @sync-end="syncEnd"
+            @nudge-start="nudgeStart"
+            @nudge-end="nudgeEnd"
+            @update-type="setType"
+            @delete="deleteSection"
+          />
+
+          <div v-if="sections.length" class="flex justify-center pt-2">
+            <button
+              class="button button-normal text-xs px-3 py-1 rounded-full"
+              @click="addSectionAt(now)"
+            >
+              <Plus class="mr-1" /> Add section at playback
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </BaseModal>
+</template>
+
+<script setup>
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { open, ask } from '@tauri-apps/plugin-dialog'
+import { useToast } from 'vue-toastification'
+import BaseModal from '@/components/common/BaseModal.vue'
+import EditLyricsV2PlayerBar from '@/components/library/edit-lyrics-v2/EditLyricsV2PlayerBar.vue'
+import CueBeatLane from '@/components/library/light-cues/CueBeatLane.vue'
+import CueSectionRow from '@/components/library/light-cues/CueSectionRow.vue'
+import {
+  BEAT_GAP,
+  CUE_TYPES,
+  DEFAULT_BEAT_LENGTH,
+  MIN_BEAT_LENGTH,
+  STEM_LABELS,
+  beatEnd,
+  cueType,
+} from '@/components/library/light-cues/cueTypes.js'
+import { usePlayer } from '@/composables/player.js'
+import { useGlobalState } from '@/composables/global-state.js'
+import ContentSave from '~icons/mdi/content-save'
+import FolderMusic from '~icons/mdi/folder-music'
+import CallSplit from '~icons/mdi/call-split'
+import Keyboard from '~icons/mdi/keyboard'
+import Plus from '~icons/mdi/plus'
+import LightbulbOn from '~icons/mdi/lightbulb-on'
+
+const props = defineProps({ track: { type: Object, default: null } })
+const emit = defineEmits(['close'])
+
+const SHORTCUTS = [
+  ['Space', "Start a section at playback (or move the open one's start)"],
+  ['Shift+Space', 'End the selected section at playback'],
+  ['Enter', 'End the selected section and start the next one here'],
+  ['↑ / ↓', 'Previous / next section'],
+  ['← / →', 'Start -/+ 100 ms'],
+  ['Shift+← / →', 'End -/+ 100 ms'],
+  ['P', 'Play the selected section'],
+  ['Q', 'Play from 1 s before the section'],
+  ['Backspace', 'Delete the selected section'],
+  ['G', "Wand: detect the section's beats"],
+  ['S', 'Add a beat at playback'],
+  ['A / D', 'Previous / next beat'],
+  ['J / L', 'Move the selected beat -/+ 10 ms'],
+  ['I', 'Play from just before the selected beat'],
+  ['Delete', 'Remove the selected beat'],
+  ['X', 'Remove all beats of the section'],
+  ['K', 'Split the section at the playhead'],
+  ['C', 'Color the selected beat with the last color'],
+  ['Shift+C', "Clear the selected beat's color"],
+  ['Ctrl+Space', 'Play / pause'],
+  ['Ctrl+S', 'Save'],
+]
+
+const toast = useToast()
+const {
+  playingTrack,
+  status,
+  progress,
+  playbackSpeed,
+  playTrack,
+  pause,
+  resume,
+  seek,
+  setPlaybackSpeed,
+} = usePlayer()
+const { disableHotkey, enableHotkey } = useGlobalState()
+
+const folder = ref(null)
+const sections = ref([])
+const extra = ref({}) // fields of a loaded file this editor doesn't edit (videoIds, offset...)
+const selectedIndex = ref(-1)
+const selectedBeat = ref(-1)
+const dirty = ref(false)
+const showShortcuts = ref(false)
+const stems = ref({}) // name -> path
+const audioStem = ref('song')
+const isSeparating = ref(false)
+const isGenerating = ref(false)
+const tapOffsetMs = ref(Number(localStorage.getItem('lightCues.tapOffsetMs') ?? 60))
+const sensitivity = ref(Number(localStorage.getItem('lightCues.sensitivity') ?? 0.5))
+const lastType = ref(localStorage.getItem('lightCues.lastType') || 'kick')
+const lastColor = ref(localStorage.getItem('lightCues.lastColor') || '#ffd400')
+watch(lastColor, v => localStorage.setItem('lightCues.lastColor', v))
+watch(tapOffsetMs, v => localStorage.setItem('lightCues.tapOffsetMs', String(v)))
+watch(sensitivity, v => localStorage.setItem('lightCues.sensitivity', String(v)))
+watch(lastType, v => localStorage.setItem('lightCues.lastType', v))
+
+let nextId = 1
+const touch = () => {
+  dirty.value = true
+}
+const round = t => Math.round(t * 1000) / 1000
+
+const modalTitle = computed(() => (props.track ? `Light cues: ${props.track.title}` : 'Light cues'))
+const selectedSection = computed(() => sections.value[selectedIndex.value] ?? null)
+
+// ---------------------------------------------------------------- stems & playback source
+
+const availableStems = computed(() => {
+  const result = {}
+  for (const [key, label] of Object.entries(STEM_LABELS)) {
+    if (stems.value[key]) result[key] = label
+  }
+  return result
+})
+const hasFourStems = computed(() => ['drums', 'bass', 'other'].every(name => stems.value[name]))
+
+const playbackSource = computed(() => {
+  const track = props.track
+  if (!track) return null
+  const path = audioStem.value !== 'song' ? stems.value[audioStem.value] : null
+  if (!path) return track
+  return {
+    type: 'file',
+    file_path: path,
+    title: track.title,
+    album_name: track.album_name,
+    artist_name: track.artist_name,
+    album_artist_name: track.album_artist_name,
+    duration: track.duration,
+  }
+})
+const spectrogramPath = computed(() => playbackSource.value?.file_path ?? null)
+
+const isThisSource = computed(() => {
+  const source = playbackSource.value
+  if (!source || !playingTrack.value) return false
+  return source.type === 'file'
+    ? playingTrack.value.file_path === source.file_path && playingTrack.value.id == null
+    : playingTrack.value.id === source.id
+})
+
+const refreshStems = async () => {
+  if (!props.track?.file_path) return
+  try {
+    stems.value = await invoke('get_cue_stems', { filePath: props.track.file_path })
+  } catch (error) {
+    console.error(error)
+    stems.value = {}
+  }
+  if (audioStem.value !== 'song' && !stems.value[audioStem.value]) audioStem.value = 'song'
+}
+
+const generateStems = async () => {
+  if (!props.track?.file_path || isSeparating.value) return
+  isSeparating.value = true
+  const toastId = toast.info('Generating stems with Demucs… this can take several minutes.', {
+    timeout: false,
+  })
+  try {
+    stems.value = await invoke('separate_cue_stems', { filePath: props.track.file_path })
+    toast.success('Stems ready')
+  } catch (error) {
+    toast.error(String(error))
+  } finally {
+    toast.dismiss(toastId)
+    isSeparating.value = false
+  }
+}
+
+// switching the audio keeps the position (like the lyrics editor's "Only vocals")
+watch(audioStem, async (next, previous) => {
+  if (next === previous || !playbackSource.value) return
+  if (!playingTrack.value || status.value === 'stopped') return
+  const position = progress.value ?? 0
+  const wasPlaying = status.value === 'playing'
+  await playTrack(playbackSource.value)
+  if (position > 0) await seek(position)
+  if (!wasPlaying) pause()
+})
+
+// ---------------------------------------------------------------- clock
+
+// progress arrives every ~40 ms; extrapolate in between so key presses get ms precision
+let anchorProgress = 0
+let anchorAt = performance.now()
+watch(progress, value => {
+  anchorProgress = value ?? 0
+  anchorAt = performance.now()
+})
+const songTime = () => {
+  if (!isThisSource.value) return 0
+  if (status.value !== 'playing') return progress.value ?? 0
+  return anchorProgress + ((performance.now() - anchorAt) / 1000) * (playbackSpeed.value || 1)
+}
+// key presses land late while playing; when paused the position is exact
+const tapTime = () => {
+  const offset = isThisSource.value && status.value === 'playing' ? tapOffsetMs.value / 1000 : 0
+  return round(Math.max(0, songTime() - offset))
+}
+
+const now = ref(0)
+let frame = null
+const animate = () => {
+  now.value = songTime()
+  frame = requestAnimationFrame(animate)
+}
+
+const ensureLoaded = async () => {
+  if (!isThisSource.value || status.value === 'stopped') {
+    await playTrack(playbackSource.value)
+  }
+}
+const resumeOrPlay = async () => {
+  if (isThisSource.value && status.value === 'paused') {
+    resume()
+    return
+  }
+  await ensureLoaded()
+}
+const togglePlay = () =>
+  isThisSource.value && status.value === 'playing' ? pause() : resumeOrPlay()
+// play from a position (play buttons, P/Q/I)
+const playAt = async seconds => {
+  await ensureLoaded()
+  if (status.value === 'paused') resume()
+  await seek(Math.max(0, seconds))
+}
+
+// move the position without changing play/pause (clicks on the timeline,
+// the spectrogram, a beat or the player bar)
+const seekTo = async seconds => {
+  const position = Math.max(0, seconds)
+  if (isThisSource.value && status.value !== 'stopped') {
+    // the player resumes on seek unless told otherwise
+    await invoke('seek_track', { position, keepPaused: true })
+    return
+  }
+  // not loaded yet: loading starts playback, so pause right after
+  await ensureLoaded()
+  await invoke('seek_track', { position, keepPaused: true })
+  pause()
+}
+
+// ---------------------------------------------------------------- sections
+
+const sortSections = () => {
+  const current = selectedSection.value
+  sections.value.sort((a, b) => a.start - b.start)
+  selectedIndex.value = current ? sections.value.indexOf(current) : -1
+}
+
+const selectSection = index => {
+  if (index === selectedIndex.value) return
+  selectedIndex.value = index
+  selectedBeat.value = -1
+}
+
+const addSectionAt = time => {
+  const section = { id: nextId++, start: round(time), end: null, source: lastType.value, beats: [] }
+  sections.value.push(section)
+  sortSections()
+  selectedIndex.value = sections.value.indexOf(section)
+  selectedBeat.value = -1
+  touch()
+  return section
+}
+
+const keepBeatsInside = section => {
+  if (Number.isFinite(section.end)) {
+    section.beats = section.beats.filter(b => b.t >= section.start && b.t < section.end)
+  }
+}
+
+const syncStart = (index = selectedIndex.value) => {
+  const section = sections.value[index]
+  if (!section) return
+  section.start = tapTime()
+  if (Number.isFinite(section.end) && section.end <= section.start) section.end = null
+  keepBeatsInside(section)
+  sortSections()
+  touch()
+}
+
+const syncEnd = (index = selectedIndex.value) => {
+  const section = sections.value[index]
+  if (!section) return
+  const t = tapTime()
+  if (t <= section.start) {
+    toast.info('The end must be after the start')
+    return
+  }
+  section.end = t
+  keepBeatsInside(section)
+  touch()
+}
+
+const nudgeStart = (index, delta) => {
+  const section = sections.value[index]
+  if (!section) return
+  section.start = round(Math.max(0, section.start + delta))
+  if (Number.isFinite(section.end))
+    section.start = Math.min(section.start, round(section.end - 0.05))
+  keepBeatsInside(section)
+  sortSections()
+  touch()
+  playSection(selectedIndex.value)
+}
+
+const nudgeEnd = (index, delta) => {
+  const section = sections.value[index]
+  if (!section || !Number.isFinite(section.end)) return
+  section.end = round(Math.max(section.start + 0.05, section.end + delta))
+  keepBeatsInside(section)
+  touch()
+}
+
+// dragging an edge in the beat lane: beats outside are only dropped on release
+const moveEdge = (edge, time) => {
+  const section = selectedSection.value
+  if (!section) return
+  const index = selectedIndex.value
+  const previous = sections.value[index - 1]
+  const next = sections.value[index + 1]
+  if (edge === 'start') {
+    const min = previous && Number.isFinite(previous.end) ? previous.end : 0
+    section.start = round(Math.max(min, Math.min(time, section.end - 0.05)))
+  } else {
+    const max = next ? next.start : (props.track?.duration ?? Infinity)
+    section.end = round(Math.min(max, Math.max(time, section.start + 0.05)))
+  }
+  touch()
+}
+
+const edgeDragEnd = edge => {
+  const section = selectedSection.value
+  if (!section) return
+  keepBeatsInside(section)
+  selectedBeat.value = Math.min(selectedBeat.value, section.beats.length - 1)
+  // hear the result, like dragging a lyrics separator
+  playAt(edge === 'start' ? section.start : section.end - 1)
+}
+
+const setType = (index, type) => {
+  const section = sections.value[index]
+  if (!section || !CUE_TYPES[type]) return
+  section.source = type
+  lastType.value = type
+  touch()
+}
+
+// split the selected section at the playhead; the second part gets selected,
+// so a long section can be cut left to right
+const splitSection = () => {
+  const section = selectedSection.value
+  if (!section || !Number.isFinite(section.end)) return
+  const t = tapTime()
+  if (t <= section.start + 0.05 || t >= section.end - 0.05) {
+    toast.info('Put the playhead inside the section to split it')
+    return
+  }
+  const second = {
+    id: nextId++,
+    start: t,
+    end: section.end,
+    source: section.source,
+    beats: section.beats.filter(b => b.t >= t),
+  }
+  section.end = t
+  section.beats = section.beats.filter(b => b.t < t)
+  sections.value.splice(selectedIndex.value + 1, 0, second)
+  selectedIndex.value += 1
+  selectedBeat.value = -1
+  touch()
+}
+
+const deleteSection = index => {
+  if (!sections.value[index]) return
+  sections.value.splice(index, 1)
+  selectedIndex.value = Math.min(selectedIndex.value, sections.value.length - 1)
+  selectedBeat.value = -1
+  touch()
+}
+
+const playSection = (index, leadIn = 0) => {
+  const section = sections.value[index]
+  if (section && Number.isFinite(section.start)) playAt(section.start - leadIn)
+}
+
+// ---------------------------------------------------------------- beats
+
+const canGenerate = section => {
+  if (!section || !Number.isFinite(section.end)) return false
+  const { stem } = cueType(section.source)
+  if (stem === undefined) return false // manual
+  return stem === null || Boolean(stems.value[stem])
+}
+const canGenerateSelected = computed(() => canGenerate(selectedSection.value))
+const generateTitle = computed(() => {
+  const section = selectedSection.value
+  if (!section) return ''
+  const type = cueType(section.source)
+  if (type.stem === undefined)
+    return 'Manual sections have no wand: add beats with S or double-click'
+  if (!Number.isFinite(section.end)) return 'Set the section end first'
+  if (type.stem && !stems.value[type.stem])
+    return `Needs the ${type.stem} stem: use "Generate stems"`
+  return `Detect the beats from ${type.stem ?? 'the song'} (G)`
+})
+
+const generateBeats = async index => {
+  const section = sections.value[index]
+  if (!canGenerate(section) || isGenerating.value) return
+  isGenerating.value = true
+  try {
+    // a regenerated beat keeps the color of an old beat at (almost) the same time
+    const previous = section.beats
+    const times = await invoke('generate_cue_beats', {
+      filePath: props.track.file_path,
+      source: section.source,
+      start: section.start,
+      end: section.end,
+      sensitivity: sensitivity.value,
+    })
+    section.beats = times.map(t => ({
+      t,
+      color: previous.find(b => b.color && Math.abs(b.t - t) < 0.05)?.color ?? null,
+      len: previous.find(b => b.len && Math.abs(b.t - t) < 0.05)?.len ?? null,
+    }))
+    selectedBeat.value = -1
+    touch()
+    if (!section.beats.length) toast.info('No beats found: try a higher sensitivity')
+  } catch (error) {
+    toast.error(String(error))
+  } finally {
+    isGenerating.value = false
+  }
+}
+
+const insertBeat = (section, time) => {
+  const t = round(time)
+  if (t < section.start || (Number.isFinite(section.end) && t >= section.end)) return -1
+  if (section.beats.some(b => Math.abs(b.t - t) < 0.02)) return -1
+  const beat = { t, color: null, len: null }
+  section.beats.push(beat)
+  section.beats.sort((a, b) => a.t - b.t)
+  touch()
+  return section.beats.indexOf(beat)
+}
+
+const addBeat = time => {
+  const section = selectedSection.value
+  if (!section) return
+  const index = insertBeat(section, time)
+  if (index >= 0) selectedBeat.value = index
+}
+
+const addBeatAtPlayback = () => {
+  const t = tapTime()
+  // the selected section if the beat falls in it, else the one being played
+  let section = selectedSection.value
+  if (!section || t < section.start || (Number.isFinite(section.end) && t >= section.end)) {
+    const index = sections.value.findIndex(
+      s => t >= s.start && (!Number.isFinite(s.end) || t < s.end)
+    )
+    if (index < 0) return
+    selectSection(index)
+    section = sections.value[index]
+  }
+  const index = insertBeat(section, t)
+  if (index >= 0) selectedBeat.value = index
+}
+
+// beats keep their order: a dragged beat stays between its neighbours
+// a moved beat keeps its length and stays between its neighbours' blocks
+const moveBeat = (index, time) => {
+  const section = selectedSection.value
+  if (!section || index < 0 || index >= section.beats.length) return
+  const beats = section.beats
+  const min = index > 0 ? beatEnd(beats, index - 1, section.end) + BEAT_GAP : section.start
+  const length = beats[index].len ?? DEFAULT_BEAT_LENGTH
+  const limit = index + 1 < beats.length ? beats[index + 1].t - BEAT_GAP : (section.end ?? Infinity)
+  const max = Math.max(min, limit - Math.min(length, MIN_BEAT_LENGTH * 2))
+  beats[index].t = round(Math.min(max, Math.max(min, time)))
+  touch()
+}
+
+// like word sync: dragging a block's start or end edge changes the beat's length
+const resizeBeat = (index, edge, time) => {
+  const section = selectedSection.value
+  if (!section || index < 0 || index >= section.beats.length) return
+  const beats = section.beats
+  const beat = beats[index]
+  const end = beatEnd(beats, index, section.end)
+  if (edge === 'start') {
+    const min = index > 0 ? beatEnd(beats, index - 1, section.end) + BEAT_GAP : section.start
+    const start = round(Math.min(end - MIN_BEAT_LENGTH, Math.max(min, time)))
+    beat.len = round(end - start)
+    beat.t = start
+  } else {
+    const max = Math.min(
+      index + 1 < beats.length ? beats[index + 1].t - BEAT_GAP : Infinity,
+      section.end ?? Infinity
+    )
+    beat.len = round(Math.min(max, Math.max(beat.t + MIN_BEAT_LENGTH, time)) - beat.t)
+  }
+  touch()
+}
+
+const removeSelectedBeat = () => {
+  const section = selectedSection.value
+  if (!section || selectedBeat.value < 0) return
+  section.beats.splice(selectedBeat.value, 1)
+  selectedBeat.value = Math.min(selectedBeat.value, section.beats.length - 1)
+  touch()
+}
+
+// color: '#rrggbb' or null (follow the music's color cycle)
+const setBeatColor = color => {
+  const beat = selectedSection.value?.beats[selectedBeat.value]
+  if (!beat) return
+  beat.color = color
+  if (color) lastColor.value = color
+  touch()
+}
+
+const setAllBeatColors = color => {
+  const section = selectedSection.value
+  if (!section) return
+  if (color) lastColor.value = color
+  section.beats.forEach(beat => {
+    beat.color = color
+  })
+  touch()
+}
+
+const clearBeats = () => {
+  if (!selectedSection.value) return
+  selectedSection.value.beats = []
+  selectedBeat.value = -1
+  touch()
+}
+
+// ---------------------------------------------------------------- keyboard
+
+const isTyping = event => {
+  const tag = event.target?.tagName
+  return (
+    tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable
+  )
+}
+
+const onKeyDown = event => {
+  const ctrl = event.ctrlKey || event.metaKey
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+
+  if (ctrl && key === 's') {
+    event.preventDefault()
+    save()
+    return
+  }
+  if (isTyping(event) || event.altKey) return
+  if (ctrl && key === ' ') {
+    event.preventDefault()
+    togglePlay()
+    return
+  }
+  if (ctrl) return
+
+  const section = selectedSection.value
+  const beats = section?.beats ?? []
+  const shift = event.shiftKey
+
+  switch (key) {
+    case ' ':
+      if (event.repeat) break
+      if (shift) syncEnd()
+      else if (section && !Number.isFinite(section.end)) syncStart()
+      else addSectionAt(tapTime())
+      break
+    case 'Enter': {
+      const t = tapTime()
+      if (section && t > section.start) {
+        section.end = t
+        keepBeatsInside(section)
+      }
+      addSectionAt(t)
+      break
+    }
+    case 'ArrowUp':
+      if (selectedIndex.value > 0) selectSection(selectedIndex.value - 1)
+      break
+    case 'ArrowDown':
+      if (selectedIndex.value < sections.value.length - 1) selectSection(selectedIndex.value + 1)
+      break
+    case 'ArrowLeft':
+      if (shift) nudgeEnd(selectedIndex.value, -0.1)
+      else nudgeStart(selectedIndex.value, -0.1)
+      break
+    case 'ArrowRight':
+      if (shift) nudgeEnd(selectedIndex.value, 0.1)
+      else nudgeStart(selectedIndex.value, 0.1)
+      break
+    case 'p':
+      playSection(selectedIndex.value)
+      break
+    case 'q':
+      playSection(selectedIndex.value, 1)
+      break
+    case 'Backspace':
+      deleteSection(selectedIndex.value)
+      break
+    case 'g':
+      generateBeats(selectedIndex.value)
+      break
+    case 's':
+      if (!event.repeat) addBeatAtPlayback()
+      break
+    case 'a':
+      if (beats.length) selectedBeat.value = Math.max(0, selectedBeat.value - 1)
+      break
+    case 'd':
+      if (beats.length) selectedBeat.value = Math.min(beats.length - 1, selectedBeat.value + 1)
+      break
+    case 'j':
+      if (selectedBeat.value >= 0) moveBeat(selectedBeat.value, beats[selectedBeat.value].t - 0.01)
+      break
+    case 'l':
+      if (selectedBeat.value >= 0) moveBeat(selectedBeat.value, beats[selectedBeat.value].t + 0.01)
+      break
+    case 'i':
+      if (selectedBeat.value >= 0) playAt(beats[selectedBeat.value].t - 0.5)
+      break
+    case 'Delete':
+      removeSelectedBeat()
+      break
+    case 'x':
+      clearBeats()
+      break
+    case 'k':
+      splitSection()
+      break
+    case 'c':
+      setBeatColor(shift ? null : lastColor.value)
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+}
+
+// ---------------------------------------------------------------- live preview on HyperHDR
+
+const previewEnabled = ref(localStorage.getItem('lightCues.preview') === 'true')
+const previewTarget = ref(localStorage.getItem('lightCues.previewTarget') || '127.0.0.1:19446')
+watch(previewEnabled, v => localStorage.setItem('lightCues.preview', String(v)))
+watch(previewTarget, v => localStorage.setItem('lightCues.previewTarget', v.trim()))
+
+const parseTarget = () => {
+  const text = previewTarget.value.trim()
+  const colon = text.lastIndexOf(':')
+  const host = (colon > 0 ? text.slice(0, colon) : text) || '127.0.0.1'
+  const port = colon > 0 ? Number(text.slice(colon + 1)) : 19446
+  return { host, port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 19446 }
+}
+
+// what HyperHDR gets: finished sections, beats sorted, colors only if any
+const previewSections = () =>
+  sections.value
+    .filter(s => Number.isFinite(s.end) && s.end > s.start)
+    .map(s => {
+      const beats = s.beats.filter(b => b.t >= s.start && b.t < s.end)
+      return {
+        start: s.start,
+        end: s.end,
+        beats: beats.map(b => b.t),
+        colors: beats.some(b => b.color) ? beats.map(b => b.color ?? null) : null,
+        lengths: beats.some(b => b.len) ? beats.map(b => b.len ?? null) : null,
+      }
+    })
+
+const pushPreview = async enabled => {
+  const { host, port } = parseTarget()
+  try {
+    await invoke('set_cue_preview', {
+      enabled,
+      host,
+      port,
+      sections: enabled ? previewSections() : [],
+    })
+  } catch (error) {
+    toast.error(`HyperHDR preview: ${error}`)
+  }
+}
+
+// status line: is anything actually being sent?
+const previewStatus = ref(null)
+let statusTimer = null
+const pollStatus = async () => {
+  try {
+    previewStatus.value = await invoke('get_cue_preview_status')
+  } catch {
+    previewStatus.value = null
+  }
+}
+
+let previewTimer = null
+watch(
+  [previewEnabled, previewTarget, sections],
+  () => {
+    clearTimeout(previewTimer)
+    previewTimer = setTimeout(() => pushPreview(previewEnabled.value), 150)
+  },
+  { deep: true }
+)
+
+// ---------------------------------------------------------------- load / save
+
+const load = async () => {
+  folder.value = await invoke('get_light_cues_folder')
+  sections.value = []
+  extra.value = {}
+  selectedIndex.value = -1
+  if (!folder.value || !props.track) return
+
+  try {
+    const text = await invoke('load_light_cues', {
+      artist: props.track.artist_name,
+      title: props.track.title,
+    })
+    if (!text) return
+    const { sections: loaded, ...rest } = JSON.parse(text)
+    extra.value = rest
+    sections.value = (loaded ?? []).map(section => ({
+      id: nextId++,
+      start: section.start,
+      end: section.end,
+      source: CUE_TYPES[section.source] ? section.source : 'manual',
+      // beats are numbers; colors (optional) is a list of the same length
+      beats: (section.beats ?? [])
+        .map((t, i) => ({
+          t,
+          color: section.colors?.[i] ?? null,
+          len: section.lengths?.[i] ?? null,
+        }))
+        .sort((a, b) => a.t - b.t),
+    }))
+    sortSections()
+    selectedIndex.value = sections.value.length ? 0 : -1
+  } catch (error) {
+    toast.error(`Could not load the cue file: ${error}`)
+  }
+}
+
+const chooseFolder = async () => {
+  const chosen = await open({
+    directory: true,
+    multiple: false,
+    defaultPath: folder.value || undefined,
+  })
+  if (!chosen) return
+  await invoke('set_light_cues_folder', { folder: chosen })
+  if (dirty.value || sections.value.length) {
+    folder.value = chosen // keep what's being edited
+  } else {
+    await load()
+  }
+}
+
+const save = async () => {
+  if (!props.track || !folder.value) return
+  sortSections()
+  const unfinished = sections.value.filter(s => !Number.isFinite(s.end))
+  if (unfinished.length)
+    toast.warning(`${unfinished.length} section(s) without an end were not saved`)
+
+  const data = {
+    ...extra.value,
+    version: 1,
+    artist: props.track.artist_name,
+    title: props.track.title,
+    album: props.track.album_name || undefined,
+    duration: props.track.duration,
+    sections: sections.value
+      .filter(s => Number.isFinite(s.end) && s.end > s.start)
+      .map(s => {
+        const beats = s.beats.filter(b => b.t >= s.start && b.t < s.end)
+        const out = {
+          start: round(s.start),
+          end: round(s.end),
+          source: s.source,
+          beats: beats.map(b => round(b.t)),
+        }
+        if (beats.some(b => b.color)) out.colors = beats.map(b => b.color ?? null)
+        if (beats.some(b => b.len)) out.lengths = beats.map(b => (b.len ? round(b.len) : null))
+        return out
+      }),
+  }
+  try {
+    const path = await invoke('save_light_cues', {
+      artist: props.track.artist_name,
+      title: props.track.title,
+      content: JSON.stringify(data),
+    })
+    dirty.value = false
+    toast.success(`Saved ${path}`)
+  } catch (error) {
+    toast.error(String(error))
+  }
+}
+
+const requestClose = async () => {
+  if (dirty.value) {
+    const discard = await ask('Close without saving the light cues?', {
+      title: 'Unsaved changes',
+      kind: 'warning',
+    })
+    if (!discard) return
+  }
+  emit('close')
+}
+
+onMounted(async () => {
+  disableHotkey()
+  document.addEventListener('keydown', onKeyDown)
+  frame = requestAnimationFrame(animate)
+  await Promise.all([load(), refreshStems()])
+  if (previewEnabled.value) pushPreview(true)
+  statusTimer = setInterval(() => previewEnabled.value && pollStatus(), 500)
+})
+
+onUnmounted(() => {
+  clearTimeout(previewTimer)
+  clearInterval(statusTimer)
+  pushPreview(false)
+  enableHotkey()
+  document.removeEventListener('keydown', onKeyDown)
+  if (frame) cancelAnimationFrame(frame)
+})
+</script>

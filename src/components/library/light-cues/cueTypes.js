@@ -1,0 +1,47 @@
+// Section types of the light-cue editor: where the beats come from.
+// `stem` is the Demucs stem the wand listens to (null = the full song);
+// `hz` is the spectrogram range that shows that kind of beat best.
+export const CUE_TYPES = {
+  kick: { label: 'Kick', stem: 'drums', color: 'bg-red-500', hz: [30, 1000] },
+  drums: { label: 'Drums', stem: 'drums', color: 'bg-orange-500', hz: [30, 12000] },
+  bass: { label: 'Bass', stem: 'bass', color: 'bg-purple-500', hz: [30, 1000] },
+  vocals: { label: 'Vocals', stem: 'vocals', color: 'bg-sky-500', hz: [50, 8000] },
+  other: { label: 'Other', stem: 'other', color: 'bg-emerald-500', hz: [50, 8000] },
+  mix: { label: 'Song (low end)', stem: null, color: 'bg-yellow-500', hz: [30, 1000] },
+  manual: { label: 'Manual', stem: undefined, color: 'bg-neutral-500', hz: [50, 8000] },
+}
+
+export const CUE_TYPE_KEYS = Object.keys(CUE_TYPES)
+
+export const cueType = key => CUE_TYPES[key] ?? CUE_TYPES.manual
+
+// Stems shown in the audio dropdown, in this order
+export const STEM_LABELS = {
+  drums: 'Drums',
+  bass: 'Bass',
+  vocals: 'Vocals',
+  other: 'Other',
+  instrumental: 'Instrumental',
+}
+
+export const formatCueTime = seconds => {
+  if (!Number.isFinite(seconds)) return '--:--.--'
+  const s = Math.max(0, seconds)
+  const m = Math.floor(s / 60)
+  return `${String(m).padStart(2, '0')}:${(s - m * 60).toFixed(2).padStart(5, '0')}`
+}
+
+// A beat is { t, color, len }: len (seconds) is how long the lamps stay at full
+// brightness before fading; null = HyperHDR's default short flash, drawn as
+// DEFAULT_BEAT_LENGTH. Blocks always leave BEAT_GAP before the next beat.
+export const DEFAULT_BEAT_LENGTH = 0.12
+export const BEAT_GAP = 0.03
+export const MIN_BEAT_LENGTH = 0.03
+
+// where a beat's block ends
+export const beatEnd = (beats, index, sectionEnd) => {
+  const beat = beats[index]
+  const next = index + 1 < beats.length ? beats[index + 1].t - BEAT_GAP : Infinity
+  const end = beat.t + (beat.len ?? DEFAULT_BEAT_LENGTH)
+  return Math.max(beat.t, Math.min(end, next, Number.isFinite(sectionEnd) ? sectionEnd : Infinity))
+}

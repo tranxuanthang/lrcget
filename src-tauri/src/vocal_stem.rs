@@ -13,7 +13,7 @@ use crate::scanner::hasher::compute_quick_hash;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const VOCALS_WAV: &str = "vocals.wav";
 
-struct JobGuard(String);
+pub(crate) struct JobGuard(String);
 
 impl Drop for JobGuard {
     fn drop(&mut self) {
@@ -39,7 +39,7 @@ fn strip_windows_extended_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
-fn normalize_source_path(file_path: &str) -> Result<PathBuf, String> {
+pub(crate) fn normalize_source_path(file_path: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(file_path);
     if !path.is_file() {
         return Err("Audio file not found".to_string());
@@ -49,7 +49,7 @@ fn normalize_source_path(file_path: &str) -> Result<PathBuf, String> {
     Ok(strip_windows_extended_prefix(canonical))
 }
 
-fn cache_key(source_path: &Path) -> String {
+pub(crate) fn cache_key(source_path: &Path) -> String {
     let hash = compute_quick_hash(source_path)
         .unwrap_or_else(|_| format!("{:016x}", xxh3_64(source_path.to_string_lossy().as_bytes())));
     let size = std::fs::metadata(source_path)
@@ -148,7 +148,7 @@ pub fn find_existing_vocal_stem(
     Ok(find_sidecar_vocals(&source_path))
 }
 
-fn try_claim_job(key: &str) -> Result<JobGuard, String> {
+pub(crate) fn try_claim_job(key: &str) -> Result<JobGuard, String> {
     let mut jobs = running_jobs()
         .lock()
         .map_err(|_| "Failed to lock vocal separation jobs".to_string())?;
@@ -170,13 +170,13 @@ fn is_not_found(err: &str) -> bool {
 async fn run_demucs_command(
     program: &str,
     prefix_args: &[&str],
+    demucs_args: &[&str],
     out_dir: &Path,
     source_path: &Path,
 ) -> Result<(), String> {
     let mut cmd = Command::new(program);
     cmd.args(prefix_args)
-        .arg("--shifts=4")
-        .arg("--two-stems=vocals")
+        .args(demucs_args)
         .arg("-o")
         .arg(out_dir)
         .arg(source_path)
@@ -213,6 +213,16 @@ async fn run_demucs_command(
 }
 
 async fn run_demucs(out_dir: &Path, source_path: &Path) -> Result<(), String> {
+    run_demucs_with(&["--shifts=4", "--two-stems=vocals"], out_dir, source_path).await
+}
+
+/// Runs Demucs with the given options (e.g. `--two-stems=vocals`), trying the
+/// usual ways it is installed.
+pub(crate) async fn run_demucs_with(
+    demucs_args: &[&str],
+    out_dir: &Path,
+    source_path: &Path,
+) -> Result<(), String> {
     let attempts: &[(&str, &[&str])] = &[
         ("demucs", &[]),
         ("python", &["-m", "demucs"]),
@@ -222,7 +232,7 @@ async fn run_demucs(out_dir: &Path, source_path: &Path) -> Result<(), String> {
 
     let mut last_error = String::from("Demucs is not installed or not on PATH");
     for (program, prefix_args) in attempts {
-        match run_demucs_command(program, prefix_args, out_dir, source_path).await {
+        match run_demucs_command(program, prefix_args, demucs_args, out_dir, source_path).await {
             Ok(()) => return Ok(()),
             Err(err) if is_not_found(&err) => {
                 last_error = err;

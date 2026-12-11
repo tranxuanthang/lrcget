@@ -47,6 +47,7 @@ Module-level ref composables (singletons by design):
 | `useSearchLibrary()` | Shared search text and track-centric filters; used by Tracks, Albums, and Artists tabs |
 | `useSearchLyrics()`  | Search modal state                                                                                                                                                              |
 | `useEditLyricsV2()`  | Edit lyrics modal state                                                                                                                                                         |
+| `useEditLightCues()` | Opens the light-cue editor modal (`EditLightCues.vue`) for a library track |
 | `useLibraryNavigation()` | Cross-tab navigation: clicking an album/artist name in `TrackItem.vue` or `NowPlaying.vue` switches to the Albums/Artists tab and opens the corresponding entity via `AlbumList`/`ArtistList` exposed methods |
 
 **Boot Flow**: `main.js` → Vue app init → `App.vue` checks `get_init()` → shows `ChooseDirectory.vue` (setup) or `Library.vue` (main). Loads config, applies theme, starts downloader loop.
@@ -181,3 +182,17 @@ This enables the V2 lyrics editor to support playback for:
 **Framework**: Vitest. Run `npm test` (once) or `npm run test:watch` (watch mode).
 
 Tests live next to the source files they exercise (e.g. `word-tokenizer.test.js` for `word-tokenizer.js`). Add tests for any utilities that involve non-trivial branching logic (e.g. parsing, tokenization, transformations). `export-workflows.test.js` verifies shared preferences and batch snapshots with mocked commands. `download-options.test.js` uses a minimal Vue renderer to exercise all four album/artist trigger setups, recycling/unmount lifecycle, target isolation, and scope queries without a DOM or real downloads. DOM component tests are not yet set up.
+
+## Light Cue Editor
+
+`EditLightCues.vue` (opened from the lightbulb button in `TrackItem.vue`) edits a song's light-cue file for HyperHDR (backend: `light_cues.rs`). It mirrors the synced lyrics editor: sections instead of lines, beats instead of words.
+
+- **Components** (`components/library/light-cues/`): `CueSectionRow.vue` (like `SyncedLyricsLineRow`: play, set start/end to playback, ±100 ms nudges, beat type select, mini beat strip, delete), `CueBeatLane.vue` (like `SyncedWordTimingLane`: `SpectrogramPanel` of the chosen audio with a frequency range per type, beats as colored blocks with gaps — each block is the beat's ~120 ms flash, cut 30 ms before the next beat; click seeks, double-click adds, like word sync, a block's left/right thirds resize the beat (its `len`: seconds at full brightness, saved as the optional `lengths` list) and the middle third moves it, keeping the grab offset and its length, never closer than 30 ms to a neighbouring block; the section start/end edges are draggable too — the view stays frozen while dragging, the edge is clamped to the neighbouring sections, beats left outside are dropped on release and playback jumps to the moved edge), `cueTypes.js` (types kick/drums/bass/vocals/other/mix/manual: label, stem the wand uses, color, spectrogram range).
+- **Audio dropdown:** Song plus the stems `get_cue_stems` finds (4-stem cue stems and the lyrics editor's vocals/instrumental). It switches playback (position kept) and the spectrogram. "Generate stems" (`separate_cue_stems`) shows while drums/bass/other are missing.
+- **Wand:** `generate_cue_beats` for the section's type; disabled for manual sections or when the needed stem is missing.
+- **Seeking:** clicks on the player bar, spectrogram, beat lane or a beat only move the position (`seekTo` keeps play/pause); play buttons and P/Q/I play (`playAt`). The lane shows the playhead and a mouse cursor with its time across the spectrogram and the beats.
+- **Clock:** `player-state` progress (~40 ms) extrapolated with `performance.now()`; beats/boundaries set from the keyboard while playing are moved earlier by the tap offset.
+- **Shortcuts** (keyboard button lists them): Space start section / Shift+Space end / Enter end and start next, ↑↓ sections, ←→ (Shift) nudge start (end), P/Q play, Backspace delete section, G wand, S beat at playback, A/D select beat, J/L move beat 10 ms, I play from beat, Delete remove beat, X clear, K split the section at the playhead (both parts keep their beats, the second gets selected), Ctrl+Space play/pause, Ctrl+S save. Global hotkeys are disabled while open.
+- **HyperHDR preview:** the header's HyperHDR toggle (+ `host:port`, default `127.0.0.1:19446`) calls `set_cue_preview` with the finished sections, debounced 150 ms after every change and turned off when the editor closes, so the lamps follow the edits while the song plays.
+- **Persistence:** folder in the backend's settings file; tap offset, sensitivity, last type/color and preview settings in `localStorage`; cue files via `save_light_cues` (sections without an end are skipped).
+- `SpectrogramPanel.vue` gained optional `minHz`/`maxHz` props (defaults 50/8000 keep the lyrics editor unchanged).

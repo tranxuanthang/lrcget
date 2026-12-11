@@ -1,0 +1,205 @@
+<template>
+  <div
+    class="group flex items-center gap-2 px-4 py-1.5 rounded-md transition-colors h-9 select-none"
+    :class="rowClass"
+    @mouseenter="hovered = true"
+    @mouseleave="hovered = false"
+    @click="emit('select', index)"
+  >
+    <div class="flex items-center gap-1 w-[3.5rem]">
+      <button
+        v-show="controlsVisible"
+        class="button p-1 rounded-full text-sm h-6 w-6"
+        :class="hasStart ? 'button-normal' : 'button-disabled'"
+        :disabled="!hasStart"
+        title="Play section (P)"
+        @click.stop="emit('play', index)"
+      >
+        <Play />
+      </button>
+      <button
+        v-show="controlsVisible"
+        class="button button-primary p-1 rounded-full text-sm h-6 w-6"
+        title="Set start to playback (Space)"
+        @click.stop="emit('sync-start', index)"
+      >
+        <Equal />
+      </button>
+    </div>
+
+    <div class="relative flex-none">
+      <button
+        v-show="controlsVisible && hasStart"
+        class="button p-0.5 rounded-full text-xs h-5 w-5 bg-hoa-100 dark:bg-hoa-1500 text-hoa-800/70 dark:text-hoa-200/70 absolute -left-1.5 top-1/2 -translate-y-1/2 z-10"
+        title="Start -100 ms (←)"
+        @click.stop="emit('nudge-start', index, -0.1)"
+      >
+        <Rewind />
+      </button>
+      <div
+        class="px-3 py-0.5 text-xs font-mono rounded-full bg-hoa-100 dark:bg-hoa-1500 text-hoa-1300 dark:text-hoa-200 min-w-[5.75rem] text-center"
+        :class="{ 'font-bold': isPlaying }"
+      >
+        {{ formatCueTime(section.start) }}
+      </div>
+      <button
+        v-show="controlsVisible && hasStart"
+        class="button p-0.5 rounded-full text-xs h-5 w-5 bg-hoa-100 dark:bg-hoa-1500 text-hoa-800/70 dark:text-hoa-200/70 absolute -right-1.5 top-1/2 -translate-y-1/2 z-10"
+        title="Start +100 ms (→)"
+        @click.stop="emit('nudge-start', index, 0.1)"
+      >
+        <Forward />
+      </button>
+    </div>
+
+    <div
+      class="grow min-w-0 h-7 flex items-center gap-2 px-2 rounded-md"
+      :class="
+        isPlaying
+          ? 'font-bold text-neutral-900 dark:text-white'
+          : 'text-neutral-600 dark:text-neutral-400'
+      "
+    >
+      <span class="shrink-0 inline-block w-2 h-2 rounded-full" :class="type.color" />
+      <select
+        :value="section.source"
+        class="shrink-0 bg-transparent text-sm outline-none cursor-pointer"
+        title="Where the beats come from"
+        @click.stop
+        @change="emit('update-type', index, $event.target.value)"
+      >
+        <option v-for="key in CUE_TYPE_KEYS" :key="key" :value="key">
+          {{ CUE_TYPES[key].label }}
+        </option>
+      </select>
+
+      <!-- the section's beats at a glance -->
+      <div
+        class="relative grow h-3 min-w-0 rounded-sm bg-neutral-200/70 dark:bg-neutral-700/60 overflow-hidden"
+      >
+        <div
+          v-for="(beat, beatIndex) in section.beats"
+          :key="beatIndex"
+          class="absolute top-0 bottom-0 w-[2px] rounded-sm"
+          :class="beat.color ? '' : type.color"
+          :style="{ left: `${beatPercent(beat.t)}%`, backgroundColor: beat.color || undefined }"
+        />
+        <div
+          v-if="isPlaying"
+          class="absolute top-0 bottom-0 w-px bg-neutral-900 dark:bg-white"
+          :style="{ left: `${beatPercent(progress)}%` }"
+        />
+      </div>
+      <span class="shrink-0 text-xs tabular-nums w-14 text-right"
+        >{{ section.beats.length }} beats</span
+      >
+    </div>
+
+    <div class="flex-none flex gap-3">
+      <div class="relative flex items-center">
+        <button
+          v-show="controlsVisible && hasEnd"
+          class="button p-0.5 rounded-full text-xs h-5 w-5 bg-neutral-200 dark:bg-neutral-700 text-neutral-600/70 dark:text-neutral-300/70 absolute -left-1.5 top-1/2 -translate-y-1/2 z-10"
+          title="End -100 ms (Shift+←)"
+          @click.stop="emit('nudge-end', index, -0.1)"
+        >
+          <Rewind />
+        </button>
+        <div
+          class="px-3 py-0.5 text-xs font-mono rounded-full min-w-[5.75rem] text-center"
+          :class="
+            hasEnd
+              ? 'bg-neutral-200 dark:bg-neutral-700 text-neutral-700 dark:text-neutral-300'
+              : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'
+          "
+          :title="hasEnd ? 'Section end' : 'No end yet: Shift+Space sets it'"
+        >
+          {{ hasEnd ? formatCueTime(section.end) : 'open' }}
+        </div>
+        <button
+          v-show="controlsVisible && hasEnd"
+          class="button p-0.5 rounded-full text-xs h-5 w-5 bg-neutral-200 dark:bg-neutral-700 text-neutral-600/70 dark:text-neutral-300/70 absolute -right-1.5 top-1/2 -translate-y-1/2 z-10"
+          title="End +100 ms (Shift+→)"
+          @click.stop="emit('nudge-end', index, 0.1)"
+        >
+          <Forward />
+        </button>
+      </div>
+
+      <div class="h-6 w-6 mr-4 shrink-0">
+        <button
+          v-show="controlsVisible"
+          class="button bg-neutral-200 text-neutral-600 hover:bg-neutral-300 dark:bg-neutral-700 dark:text-neutral-300 hover:dark:bg-neutral-600 p-1 rounded-full text-sm h-6 w-6"
+          title="Set end to playback (Shift+Space)"
+          @click.stop="emit('sync-end', index)"
+        >
+          <Equal />
+        </button>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1 w-[3.5rem] justify-end">
+      <button
+        v-show="controlsVisible"
+        class="button p-1 rounded-full text-sm h-6 w-6 bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-700 hover:dark:bg-neutral-600 text-red-500 dark:text-red-400"
+        title="Delete section (Backspace)"
+        @click.stop="emit('delete', index)"
+      >
+        <Trash />
+      </button>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, ref } from 'vue'
+import Play from '~icons/mdi/play'
+import Equal from '~icons/mdi/equal'
+import Rewind from '~icons/mdi/rewind'
+import Forward from '~icons/mdi/fast-forward'
+import Trash from '~icons/mdi/trash-can'
+import { CUE_TYPES, CUE_TYPE_KEYS, cueType, formatCueTime } from './cueTypes.js'
+
+const props = defineProps({
+  section: { type: Object, required: true },
+  index: { type: Number, required: true },
+  isActive: { type: Boolean, default: false },
+  progress: { type: Number, default: 0 }, // seconds
+})
+
+const emit = defineEmits([
+  'select',
+  'play',
+  'sync-start',
+  'sync-end',
+  'nudge-start',
+  'nudge-end',
+  'update-type',
+  'delete',
+])
+
+const hovered = ref(false)
+const type = computed(() => cueType(props.section.source))
+const hasStart = computed(() => Number.isFinite(props.section.start))
+const hasEnd = computed(() => Number.isFinite(props.section.end))
+const controlsVisible = computed(() => hovered.value || props.isActive)
+const isPlaying = computed(
+  () =>
+    hasStart.value &&
+    hasEnd.value &&
+    props.progress >= props.section.start &&
+    props.progress < props.section.end
+)
+
+const rowClass = computed(() => {
+  if (props.isActive) return 'bg-neutral-100 dark:bg-neutral-800'
+  if (hovered.value) return 'bg-neutral-50 dark:bg-neutral-800/50'
+  return 'bg-transparent'
+})
+
+const beatPercent = t => {
+  const { start, end } = props.section
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0
+  return Math.max(0, Math.min(100, ((t - start) / (end - start)) * 100))
+}
+</script>

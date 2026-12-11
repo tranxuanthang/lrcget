@@ -29,6 +29,8 @@ src-tauri/
 │   ├── library.rs           # High-level library API
 │   ├── decoder.rs           # Symphonia-based audio slice decoder (mono f32)
 │   ├── vocal_stem.rs        # Demucs vocal-stem lookup/separation for the V2 editor
+│   ├── cue_preview.rs       # Live UDP preview of the light-cue editor on HyperHDR
+│   ├── light_cues.rs        # Light-cue files for HyperHDR: folder setting, load/save, 4-stem Demucs, beat detection
 │   ├── scanner/             # Incremental file scanning (NEW)
 │   │   ├── scan.rs          # Single-pass streaming scanner
 │   │   ├── hasher.rs        # xxhash3 content hashing
@@ -463,3 +465,17 @@ The following deprecated functions were removed from `db.rs` (no longer used):
 - The tracks table schema for new databases (post-reset) will not include these deprecated columns
 
 **Migration v14:** Uses `ALTER TABLE DROP COLUMN` (SQLite 3.35.0+) to remove deprecated columns: `txt_lyrics`, `lrc_lyrics`, `instrumental`, `has_plain_lyrics`, `has_synced_lyrics`, `has_word_synced_lyrics`. Drops related indexes and forces a library reset.
+
+### Light Cues (`light_cues.rs`)
+
+Per-song beat sequences for HyperHDR, played back by the user's youtube-music `light-cues` plugin (which matches files by artist, title and duration and sends them over UDP).
+
+- **Folder setting:** `light-cues.json` in the app config dir (`{ "folder": ... }`), not SQLite. Commands `get_light_cues_folder` / `set_light_cues_folder`.
+- **Files:** `{artist} - {title}.json` in that folder (Windows-forbidden characters → `_`). `load_light_cues` returns the raw JSON (or `null`), `save_light_cues` validates and pretty-prints it. Format: `{ version: 1, artist, title, album?, duration?, videoIds?, offset?, sections: [{ start, end, source, beats: [seconds] }] }`; unknown top-level fields are kept by the editor.
+- **Stems:** `light_cues::stem()` runs a full 4-stem `htdemucs` separation (drums/bass/other/vocals) into `app_cache_dir/cue-stems/<cache_key>/`, sharing `vocal_stem`'s job lock and Demucs runner (`run_demucs_with`). For `vocals` an existing lyrics-editor vocal stem is reused.
+- **Stem listing:** `get_cue_stems(filePath)` returns the stems already on disk (`drums`, `bass`, `other`, `vocals` from the cue cache; `vocals`/`instrumental` from the lyrics editor's 2-stem cache) without separating; `separate_cue_stems(filePath)` runs the 4-stem separation and returns the same map.
+- **Beats:** `generate_cue_beats(filePath, source, start, end, sensitivity?)` decodes the section of the chosen stem with `decoder::decode_slice` and runs an energy-rise onset detector (5 ms RMS envelope, rise over 10 ms, peaks over a ±150 ms adaptive mean, minimum gap per source). Sources: `kick` (drums stem low-passed at 150 Hz), `drums`, `bass` (300 Hz low-pass), `vocals`, `other`, `mix` (original file, 150 Hz low-pass).
+
+### Light Cue Preview (`cue_preview.rs`)
+
+`set_cue_preview(enabled, host, port, sections)` (sections: `{ start, end, beats, colors? }`) turns on a live preview of the light-cue editor on HyperHDR. A tokio task started on first use ticks every 25 ms, reads the player's `progress`/`status` from `AppState` (extrapolating between its ~40 ms updates, re-anchoring on seeks/pauses) and sends the same UDP JSON packets as the youtube-music plugin: `sync` every 250 ms and on seek/pause, each section as a `window` (twice) 1 s before it starts, `clear` whenever the sections change (then everything is re-sent) and when the preview is turned off.

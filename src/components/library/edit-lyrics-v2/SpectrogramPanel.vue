@@ -32,6 +32,9 @@ const props = defineProps({
   startMs: { type: Number, default: 0 },
   endMs: { type: Number, default: 0 },
   height: { type: Number, default: 96 },
+  // displayed frequency range (log scale); the defaults cover the voice
+  minHz: { type: Number, default: 50 },
+  maxHz: { type: Number, default: 8000 },
 })
 
 const canvasEl = ref(null)
@@ -54,7 +57,9 @@ const handleSeekClick = event => {
 }
 
 const cacheKey = computed(() =>
-  props.filePath ? `${props.filePath}|${props.startMs}|${props.endMs}` : null
+  props.filePath
+    ? `${props.filePath}|${props.startMs}|${props.endMs}|${props.minHz}|${props.maxHz}`
+    : null
 )
 
 const isValidRange = computed(
@@ -78,8 +83,6 @@ const DYNAMIC_RANGE_DB = 70
 // Log-frequency display range. Covers the speech-relevant band (fundamental
 // + first three formants) so it fills the panel vertically rather than being
 // squashed into the bottom ~5% the way a linear Y axis does.
-const DISPLAY_MIN_HZ = 50
-const DISPLAY_MAX_HZ = 8000
 
 // In-place radix-2 Cooley-Tukey FFT. Length must be a power of two.
 const fftInPlace = (real, imag) => {
@@ -210,8 +213,8 @@ const renderToCanvas = (canvas, frames, binCount, sampleRate) => {
   // Pixel 0 sits at the top (max freq), pxHeight-1 at the bottom (min freq).
   const effectiveSampleRate = sampleRate > 0 ? sampleRate : 44100
   const nyquistHz = effectiveSampleRate / 2
-  const logMin = Math.log(DISPLAY_MIN_HZ)
-  const logMax = Math.log(Math.min(DISPLAY_MAX_HZ, nyquistHz))
+  const logMin = Math.log(props.minHz)
+  const logMax = Math.log(Math.min(props.maxHz, nyquistHz))
   const logRange = logMax - logMin
   const yToBin = new Int32Array(pxHeight)
   for (let y = 0; y < pxHeight; y++) {
@@ -313,7 +316,7 @@ const scheduleRefresh = () => {
 }
 
 watch(
-  () => [props.filePath, props.startMs, props.endMs],
+  () => [props.filePath, props.startMs, props.endMs, props.minHz, props.maxHz],
   () => scheduleRefresh(),
   { immediate: false }
 )
