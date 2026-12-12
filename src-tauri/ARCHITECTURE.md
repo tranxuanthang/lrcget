@@ -14,7 +14,7 @@
 | Scanning | Single-pass streaming with batch processing (100 files) |
 | Export | Optional TXT/LRC/embedded export after library/album/artist bulk Download; shared manual writers |
 
-**Key Dependencies:** `tauri`, `rusqlite`+`rusqlite_migration`, `lofty`, `kira`, `reqwest`, `rayon`, `xxhash-rust`, `regex` (for LRC parsing), `charabia` (international word segmentation), `fastrand` (retry jitter)
+**Key Dependencies:** `tauri`, `rusqlite`+`rusqlite_migration`, `lofty`, `kira`, `symphonia-adapter-libopus`, `reqwest`, `rayon`, `xxhash-rust`, `regex` (for LRC parsing), `charabia` (international word segmentation), `fastrand` (retry jitter)
 
 **Reveal in File Manager Command:** `reveal_track_in_file_manager(track_id)` in `main.rs` looks up the track's `file_path`, returns an error if the file no longer exists, and calls `file_manager::reveal_in_file_manager` on a blocking thread. It uses only `std::process::Command`: `explorer.exe /select,` on Windows, `open -R` on macOS, and on Linux the FreeDesktop `org.freedesktop.FileManager1.ShowItems` D-Bus call via `dbus-send` (falling back to `xdg-open` on the parent folder).
 
@@ -41,6 +41,7 @@ src-tauri/
 │   ├── file_manager.rs      # Reveal a file in Explorer/Finder/FreeDesktop file manager
 │   ├── lyricsfile.rs        # YAML lyricsfile helpers
 │   ├── player.rs            # Kira audio playback
+│   ├── audio_decoder.rs     # Symphonia decoder for Kira with libopus registered (Opus playback)
 │   ├── persistent_entities.rs # Track/Album/Artist structs
 │   ├── utils.rs             # Text normalization
 │   └── lrclib/              # LRCLIB API client
@@ -180,6 +181,8 @@ struct Player {
 ```
 
 The player uses `PlayableTrack` to support both library tracks (from database) and arbitrary tracks (from file picker). This enables playback of tracks not present in the library database.
+
+Files are opened through `audio_decoder::streaming_sound_from_file` instead of Kira's `StreamingSoundData::from_file`. It mirrors Kira's Symphonia decoder but uses a codec registry of Symphonia's defaults plus libopus (`symphonia-adapter-libopus`, bundled), since Symphonia 0.5 has no Opus decoder. The decoder is reset after each seek.
 
 Background loop (40ms) in `main.rs` emits `player-state` event.
 
