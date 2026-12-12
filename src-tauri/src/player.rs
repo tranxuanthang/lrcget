@@ -1,12 +1,13 @@
 use anyhow::Result;
 use kira::{
     sound::{
-        streaming::{StreamingSoundData, StreamingSoundHandle},
+        streaming::StreamingSoundHandle,
         FromFileError, PlaybackState,
     },
     AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Tween,
 };
 
+use crate::audio_decoder::streaming_sound_from_file;
 use crate::persistent_entities::PlayableTrack;
 use serde::Serialize;
 
@@ -77,7 +78,7 @@ impl Player {
         self.track = Some(track);
 
         if let Some(ref mut track) = self.track {
-            let sound_data = StreamingSoundData::from_file(&track.file_path)?;
+            let sound_data = streaming_sound_from_file(&track.file_path)?;
 
             self.duration = sound_data.duration().as_secs_f64();
             self.sound_handle = Some(self.manager.play(sound_data)?);

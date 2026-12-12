@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 
+pub mod audio_decoder;
 pub mod db;
 pub mod export;
 pub mod file_manager;
