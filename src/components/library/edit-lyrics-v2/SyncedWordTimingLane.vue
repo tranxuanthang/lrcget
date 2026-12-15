@@ -123,6 +123,7 @@
           :key="index"
           :word="word"
           :word-index="index"
+          :romanized-word="romanizedWords[index] || ''"
           :next-word-text="displayedWords[index]?.text || ''"
           :next-word-start-ms="displayedWords[index]?.start_ms ?? null"
           :next-word-end-ms="
@@ -190,7 +191,6 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
 import Equal from '~icons/mdi/equal'
 import Play from '~icons/mdi/play'
 import Close from '~icons/mdi/close'
@@ -201,6 +201,7 @@ import SpectrogramPanel from '@/components/library/edit-lyrics-v2/SpectrogramPan
 import SyncedWordTimingSegment from '@/components/library/edit-lyrics-v2/SyncedWordTimingSegment.vue'
 import { useEditLyricsV2WordBoundaryDrag } from '@/composables/edit-lyrics-v2/useEditLyricsV2WordBoundaryDrag.js'
 import { useEditLyricsV2WordTimingHotkeys } from '@/composables/edit-lyrics-v2/useEditLyricsV2WordTimingHotkeys.js'
+import { useRomanization } from '@/composables/edit-lyrics-v2/useRomanization.js'
 import { LANE_CONTEXT_MS } from '@/composables/edit-lyrics-v2/useEditLyricsV2Playback.js'
 import {
   syncedEditorShortcutBindings,
@@ -208,9 +209,15 @@ import {
   withShortcutTitle,
 } from '@/composables/edit-lyrics-v2/shortcutRegistry.js'
 import { formatTimestampMs } from '@/utils/lyricsfile.js'
+import { romanizeWords } from '@/utils/romanize.js'
+import { segmentWords } from '@/utils/segment-words.js'
 import { ensureLineWords, distributeWordTimings, hasValidWords } from '@/utils/word-tokenizer.js'
 
 const props = defineProps({
+  hanLanguage: {
+    type: String,
+    default: 'zh',
+  },
   selectedLine: {
     type: Object,
     default: null,
@@ -395,6 +402,12 @@ const {
   onUpdateWords: payload => emit('update:words', payload),
   onWordTimingEdited: payload => emit('word-timing-edited', payload),
 })
+
+const romanizedWords = useRomanization(
+  () => [displayedWords.value.map(word => word?.text || ''), props.hanLanguage],
+  romanizeWords,
+  []
+)
 
 const contextStartMs = computed(() => {
   const firstBoundaryMs = getBoundaryTimeMs(0)
@@ -689,20 +702,13 @@ const loadDefaultSegmentation = async ({ force = false } = {}) => {
   const requestId = ++segmentationRequestId.value
 
   try {
-    const tokens = await invoke('segment_words', { text: lineText })
+    const tokens = await segmentWords(lineText, props.hanLanguage)
 
     if (requestId !== segmentationRequestId.value) {
       return
     }
 
-    if (!Array.isArray(tokens)) {
-      segmentedTokenTexts.value = null
-      return
-    }
-
     segmentedTokenTexts.value = tokens
-      .filter(token => typeof token === 'string')
-      .filter(token => token.length > 0)
   } catch (error) {
     if (requestId !== segmentationRequestId.value) {
       return

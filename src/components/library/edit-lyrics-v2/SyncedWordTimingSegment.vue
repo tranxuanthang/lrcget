@@ -64,7 +64,6 @@
 import { computed, ref } from 'vue'
 import Alert from '~icons/mdi/alert'
 import { formatTimestampMs } from '@/utils/lyricsfile.js'
-import { romanizedHangulLabel } from '@/utils/romanize-hangul.js'
 
 const emit = defineEmits(['split-at'])
 
@@ -76,6 +75,10 @@ const props = defineProps({
   wordIndex: {
     type: Number,
     required: true,
+  },
+  romanizedWord: {
+    type: String,
+    default: '',
   },
   startMs: {
     type: Number,
@@ -129,7 +132,6 @@ const textElement = ref(null)
 const hoverPreview = ref(null)
 
 const nextWordHintText = computed(() => (props.nextWordText || '').trim())
-const romanizedWord = computed(() => romanizedHangulLabel(props.word?.text || ''))
 
 const nextSegmentWidthPx = computed(() => {
   if (!Number.isFinite(props.timelineWidth) || props.timelineWidth <= 0) {

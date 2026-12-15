@@ -84,8 +84,18 @@
         :aria-label="hasWordSync ? 'Word synced' : 'Word not synced'"
       />
 
-      <template v-if="romanizedLine && !isActive">
-        <span class="whitespace-pre-wrap">{{ romanizedLine }}</span>
+      <template v-if="romanizedParts.length > 0 && !isActive">
+        <span class="whitespace-pre-wrap">
+          <span
+            v-for="(part, partIndex) in romanizedParts"
+            :key="partIndex"
+            :class="{
+              'text-yellow-600 dark:text-yellow-300 font-bold':
+                currentWordIndex >= part.firstWord && currentWordIndex <= part.lastWord,
+            }"
+            >{{ part.text }}</span
+          >
+        </span>
       </template>
       <template v-else-if="hasWordSync">
         <span
@@ -192,9 +202,14 @@ import {
   syncedEditorShortcutBindings,
   withShortcutTitle,
 } from '@/composables/edit-lyrics-v2/shortcutRegistry.js'
-import { romanizedHangulLabel } from '@/utils/romanize-hangul.js'
+import { useRomanization } from '@/composables/edit-lyrics-v2/useRomanization.js'
+import { romanizeLine } from '@/utils/romanize.js'
 
 const props = defineProps({
+  hanLanguage: {
+    type: String,
+    default: 'zh',
+  },
   index: {
     type: Number,
     required: true,
@@ -375,15 +390,15 @@ const hasWordSync = computed(() => {
   return props.line?.words && Array.isArray(props.line.words) && props.line.words.length > 0
 })
 
-const lineDisplayText = computed(() => {
+const displayedWords = computed(() => {
   if (hasWordSync.value) {
-    return props.line.words.map(word => word?.text || '').join('')
+    return props.line.words.map(word => word?.text || '')
   }
 
-  return props.line?.text || ''
+  return [props.line?.text || '']
 })
 
-const romanizedLine = computed(() => romanizedHangulLabel(lineDisplayText.value))
+const romanizedParts = useRomanization(() => [displayedWords.value, props.hanLanguage], romanizeLine, [])
 
 // Determine the currently playing word index based on progressMs
 const currentWordIndex = computed(() => {

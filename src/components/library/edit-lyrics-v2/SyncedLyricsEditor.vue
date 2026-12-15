@@ -6,6 +6,7 @@
       :has-selected-line="hasSelectedLine"
       :progress-ms="progressMs"
       :all-lines="modelValue"
+      :han-language="hanLanguage"
       :selected-line-index="selectedLineIndex"
       :file-path="filePath"
       @update:words="handleWordsUpdate"
@@ -39,6 +40,7 @@
             :ref="component => setLineRowRef(component, index)"
             :line="line"
             :index="index"
+            :han-language="hanLanguage"
             :row-class="rowClass(index)"
             :is-line-controls-visible="isLineControlsVisible(index)"
             :end-timestamp-diff-direction="getEndTimestampDiffDirection(index)"
@@ -154,6 +156,7 @@ import SyncedWordTimingLane from '@/components/library/edit-lyrics-v2/SyncedWord
 import { useEditLyricsV2SyncedInlineEditing } from '@/composables/edit-lyrics-v2/useEditLyricsV2SyncedInlineEditing.js'
 import { useEditLyricsV2SyncedInsertHover } from '@/composables/edit-lyrics-v2/useEditLyricsV2SyncedInsertHover.js'
 import { formatTimestampMs, isWhitespaceSyncedLine } from '@/utils/lyricsfile.js'
+import { detectHanLanguage } from '@/utils/lyrics-language.js'
 
 const props = defineProps({
   modelValue: {
@@ -577,6 +580,10 @@ const handleWordTimingEdited = ({ lineIndex, startMs }) => {
 const hasSelectedLine = computed(
   () => props.selectedLineIndex >= 0 && props.selectedLineIndex < props.modelValue.length
 )
+
+// Kanji, hanja and hanzi share code points, so the whole song decides how lines
+// made only of them are read.
+const hanLanguage = computed(() => detectHanLanguage(props.modelValue.map(line => line?.text || '')))
 
 const selectedLine = computed(() => {
   if (!hasSelectedLine.value) return null

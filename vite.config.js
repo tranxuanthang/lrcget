@@ -1,7 +1,39 @@
+import { readdirSync, readFileSync } from 'fs'
 import { fileURLToPath, URL } from 'url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import Icons from 'unplugin-icons/vite'
+
+// Serves and bundles kuromoji's Japanese dictionary under /kuromoji/. The files
+// are sent as plain bytes: a Content-Encoding header would unzip them early.
+const kuromojiDictionary = () => {
+  const directory = new URL('./node_modules/kuromoji/dict/', import.meta.url)
+  const files = readdirSync(directory).filter(name => name.endsWith('.dat.gz'))
+
+  return {
+    name: 'kuromoji-dictionary',
+    configureServer(server) {
+      server.middlewares.use('/kuromoji/', (request, response, next) => {
+        const name = request.url.slice(1).split('?')[0]
+        if (!files.includes(name)) {
+          next()
+          return
+        }
+        response.setHeader('Content-Type', 'application/octet-stream')
+        response.end(readFileSync(new URL(name, directory)))
+      })
+    },
+    generateBundle() {
+      for (const name of files) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `kuromoji/${name}`,
+          source: readFileSync(new URL(name, directory)),
+        })
+      }
+    },
+  }
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -10,6 +42,7 @@ export default defineConfig({
     Icons({
       compiler: 'vue3',
     }),
+    kuromojiDictionary(),
   ],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
@@ -43,6 +76,8 @@ export default defineConfig({
   // },
   resolve: {
     alias: [
+      // kuromoji uses Node's path module
+      { find: /^path$/, replacement: 'path-browserify' },
       { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
       {
         find: '@assets',

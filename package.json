@@ -15,6 +15,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@dehoist/romanize-thai": "^1.0.0",
+    "@indic-transliteration/sanscript": "^1.3.3",
     "@tanstack/vue-virtual": "^3.1.2",
     "@tauri-apps/api": "^2.10.1",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
@@ -27,9 +29,12 @@
     "floating-vue": "^5.2.2",
     "hanja": "^1.1.5",
     "interactjs": "^1.10.27",
+    "kuromoji": "^0.1.2",
+    "kuroshiro": "^1.2.1",
     "lodash": "^4.17.21",
     "lrc-kit": "github:tranxuanthang/lrc-kit",
     "path-browserify": "^1.0.1",
+    "pinyin-pro": "^3.29.5",
     "semver": "^7.6.0",
     "vue": "^3.4",
     "vue-3-slider-component": "^1.0.1",
