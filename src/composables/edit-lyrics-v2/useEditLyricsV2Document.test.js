@@ -245,3 +245,79 @@ describe('plain lyrics from synced lines', () => {
     expect(plainLyrics.value).toBe('hello there')
   })
 })
+
+describe('splitSyncedLineAtWord', () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it('splits at a separator, keeps word times and sets line times from them', async () => {
+    const { updateSyncedLines, splitSyncedLineAtWord, syncedLines, selectedSyncedLineIndex } =
+      await createDocument()
+    const words = [
+      { text: 'one ', start_ms: 1100, end_ms: 1400 },
+      { text: 'two ', start_ms: 1400, end_ms: 1900 },
+      { text: 'three ', start_ms: 2300 },
+      { text: 'four', start_ms: 2600, end_ms: 2900 },
+    ]
+    updateSyncedLines([{ text: 'one two three four', start_ms: 1000, end_ms: 3200, words }])
+
+    splitSyncedLineAtWord({ lineIndex: 0, words, wordIndex: 2 })
+
+    expect(syncedLines.value.map(line => line.text)).toEqual(['one two', 'three four'])
+    expect(syncedLines.value[0]).toMatchObject({ start_ms: 1100, end_ms: 1900 })
+    expect(syncedLines.value[1]).toMatchObject({ start_ms: 2300, end_ms: 2900 })
+    expect(syncedLines.value[0].words).toEqual([
+      { text: 'one ', start_ms: 1100, end_ms: 1400 },
+      { text: 'two', start_ms: 1400, end_ms: 1900 },
+    ])
+    expect(syncedLines.value[1].words).toEqual([
+      { text: 'three ', start_ms: 2300 },
+      { text: 'four', start_ms: 2600, end_ms: 2900 },
+    ])
+    expect(selectedSyncedLineIndex.value).toBe(1)
+  })
+
+  it('ignores the first and line-end separators', async () => {
+    const { updateSyncedLines, splitSyncedLineAtWord, syncedLines } = await createDocument()
+    const words = [
+      { text: 'a ', start_ms: 0, end_ms: 100 },
+      { text: 'b', start_ms: 100, end_ms: 200 },
+    ]
+    updateSyncedLines([{ text: 'a b', start_ms: 0, end_ms: 200, words }])
+
+    expect(splitSyncedLineAtWord({ lineIndex: 0, words, wordIndex: 0 })).toBeNull()
+    expect(splitSyncedLineAtWord({ lineIndex: 0, words, wordIndex: 2 })).toBeNull()
+    expect(syncedLines.value).toHaveLength(1)
+  })
+})
+
+describe('updateLineText', () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it('keeps word timings after a typo fix and moves the end when the last word goes', async () => {
+    const { updateSyncedLines, updateLineText, syncedLines } = await createDocument()
+    updateSyncedLines([
+      {
+        text: 'helo there friend',
+        start_ms: 1000,
+        end_ms: 2500,
+        words: [
+          { text: 'helo ', start_ms: 1000 },
+          { text: 'there ', start_ms: 1500 },
+          { text: 'friend', start_ms: 2000, end_ms: 2500 },
+        ],
+      },
+    ])
+
+    updateLineText(0, 'hello there')
+
+    expect(syncedLines.value[0]).toMatchObject({ text: 'hello there', start_ms: 1000, end_ms: 2000 })
+    expect(syncedLines.value[0].words).toEqual([
+      { text: 'hello ', start_ms: 1000 },
+      { text: 'there', start_ms: 1500 },
+    ])
+  })
+})

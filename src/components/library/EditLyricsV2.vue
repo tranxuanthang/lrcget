@@ -166,6 +166,7 @@
         @word-timing-edited="handleWordTimingEdited"
         @update-line-text="handleUpdateLineText"
         @split-line="handleSplitLine"
+        @split-line-at-word="splitSyncedLineAtWord"
         @mark-as-instrumental="setInstrumental(true)"
         @seek="seek"
       />
@@ -273,6 +274,7 @@ const {
   setSyncedLineEditingState,
   addSyncedLineAt,
   splitSyncedLineAtCaret,
+  splitSyncedLineAtWord,
   deleteSyncedLine,
   bulkDeleteLines,
   bulkRewindLines,

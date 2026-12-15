@@ -420,6 +420,11 @@ export const wordTimingShortcutBindings = [
     defaultKeys: ['Delete'],
     description: 'Delete selected separators to merge adjacent words',
   }),
+  createShortcutBinding({
+    id: 'splitLineAtSelectedSeparator',
+    defaultKeys: ['Alt', 'Enter'],
+    description: 'Split line at selected separator (keeps word sync)',
+  }),
 ]
 
 export const getShortcutCategories = () => [

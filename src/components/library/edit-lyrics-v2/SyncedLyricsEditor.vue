@@ -13,6 +13,7 @@
       @play-line="handlePlayLine"
       @play-line-at-offset="handlePlayLineAtOffset"
       @select-next-line="selectLine"
+      @split-line-at-word="$emit('split-line-at-word', $event)"
       @seek="$emit('seek', $event)"
     />
 
@@ -210,6 +211,7 @@ const emit = defineEmits([
   'word-timing-edited',
   'update-line-text',
   'split-line',
+  'split-line-at-word',
   'mark-as-instrumental',
   'seek',
 ])

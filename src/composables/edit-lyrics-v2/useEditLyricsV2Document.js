@@ -8,7 +8,11 @@ import {
   plainLyricsFromSyncedLines,
   serializeLyricsfile,
 } from '@/utils/lyricsfile.js'
-import { splitSyncedLineAtCaret as divideSyncedLineAtCaret } from '@/composables/edit-lyrics-v2/splitSyncedLine.js'
+import {
+  splitSyncedLineAtCaret as divideSyncedLineAtCaret,
+  splitSyncedLineAtWord as divideSyncedLineAtWord,
+} from '@/composables/edit-lyrics-v2/splitSyncedLine.js'
+import { remapWordTimings } from '@/composables/edit-lyrics-v2/remapWordTimings.js'
 
 const createEmptySyncedLine = () => normalizeSyncedLine({})
 
@@ -317,7 +321,9 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
       return null
     }
 
-    const line = syncedLines.value[lineIndex]
+    const storedLine = syncedLines.value[lineIndex]
+    // Text typed before the split is applied first, so word timings follow it.
+    const line = storedLine.text === text ? storedLine : withEditedText(storedLine, text)
     const divided = divideSyncedLineAtCaret(line, text, caretIndex)
     if (!divided) {
       return null
@@ -352,6 +358,67 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
       lineIndex: rightIndex,
       text: divided.rightText,
     }
+  }
+
+  // Split at a word-lane separator. `words` are the lane's displayed words
+  // (persisted or preview); `keepWords` stores them on both halves.
+  // New text for a line, carrying its word timings over when possible.
+  const withEditedText = (line, newText) => {
+    const remapped = remapWordTimings(line, newText)
+    if (!remapped) {
+      return { ...line, text: newText, words: [] }
+    }
+
+    return {
+      ...line,
+      text: newText,
+      words: remapped.words,
+      ...(Number.isFinite(remapped.startMs) ? { start_ms: remapped.startMs } : {}),
+      ...(Number.isFinite(remapped.endMs) ? { end_ms: remapped.endMs } : {}),
+    }
+  }
+
+  const splitSyncedLineAtWord = ({ lineIndex, words, wordIndex, keepWords = true }) => {
+    if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= syncedLines.value.length) {
+      return null
+    }
+
+    const line = syncedLines.value[lineIndex]
+    const divided = divideSyncedLineAtWord(line, words, wordIndex)
+    if (!divided) {
+      return null
+    }
+
+    const timeFields = (startMs, endMs) => ({
+      ...(Number.isFinite(startMs) ? { start_ms: Math.max(0, Math.round(startMs)) } : {}),
+      ...(Number.isFinite(endMs) ? { end_ms: Math.max(0, Math.round(endMs)) } : {}),
+    })
+
+    const leftLine = {
+      ...line,
+      text: divided.leftText,
+      ...timeFields(divided.leftStartMs, divided.leftEndMs),
+      words: keepWords ? divided.leftWords : [],
+    }
+    const rightLine = normalizeSyncedLine({
+      text: divided.rightText,
+      ...timeFields(divided.rightStartMs, divided.rightEndMs),
+      ...(keepWords ? { words: divided.rightWords } : {}),
+    })
+
+    applyLineMutation(lines => {
+      const nextLines = [...lines]
+      nextLines.splice(lineIndex, 1, leftLine, rightLine)
+      return nextLines
+    })
+
+    const rightIndex = syncedLines.value.findIndex(item => item.id === rightLine.id)
+    if (rightIndex >= 0) {
+      selectedSyncedLineIndex.value = rightIndex
+      clearSyncedLineSelection()
+    }
+
+    return { lineIndex: rightIndex }
   }
 
   const syncEndToNextLineStart = lineIndex => {
@@ -654,11 +721,10 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
       return
     }
 
-    withUpdatedLine(lineIndex, currentLine => ({
-      ...currentLine,
-      text: newText,
-      words: [],
-    }))
+    // applyLineMutation re-sorts, since removing the first word can move the start.
+    applyLineMutation(lines =>
+      lines.map((currentLine, index) => (index === lineIndex ? withEditedText(currentLine, newText) : currentLine))
+    )
   }
 
   const setInstrumental = value => {
@@ -828,6 +894,7 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     setSyncedLineEditingState,
     addSyncedLineAt,
     splitSyncedLineAtCaret,
+    splitSyncedLineAtWord,
     deleteSyncedLine,
     bulkDeleteLines,
     bulkRewindLines,

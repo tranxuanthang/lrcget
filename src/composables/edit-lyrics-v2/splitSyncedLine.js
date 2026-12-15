@@ -277,3 +277,55 @@ export const splitSyncedLineAtCaret = (line, text, caretIndex) => {
     rightWords: partitioned.rightWords,
   }
 }
+
+// Split a line at a word separator: words [0, wordIndex) go left, the rest go
+// right. Line times come from the word times, so the left line ends where its
+// last word ends and the right line starts where its first word starts.
+export const splitSyncedLineAtWord = (line, words, wordIndex) => {
+  if (!Array.isArray(words) || !Number.isInteger(wordIndex)) {
+    return null
+  }
+  if (wordIndex <= 0 || wordIndex >= words.length) {
+    return null
+  }
+
+  // Words keep their stored format; implicit ends are only resolved to set
+  // the line times.
+  const lineEndMs = line?.end_ms
+  const resolvedEndMs = index => wordWindowEndMs(words, index, lineEndMs)
+  const cloned = words.map(cloneWord)
+
+  const leftWords = cloned.slice(0, wordIndex)
+  const rightWords = cloned.slice(wordIndex)
+  const lastLeft = leftWords.length - 1
+  leftWords[0] = { ...leftWords[0], text: leftWords[0].text.trimStart() }
+  leftWords[lastLeft] = { ...leftWords[lastLeft], text: leftWords[lastLeft].text.trimEnd() }
+  const lastRight = rightWords.length - 1
+  rightWords[0] = { ...rightWords[0], text: rightWords[0].text.trimStart() }
+  rightWords[lastRight] = { ...rightWords[lastRight], text: rightWords[lastRight].text.trimEnd() }
+
+  const leftText = joinedWordText(leftWords)
+  const rightText = joinedWordText(rightWords)
+  if (!leftText.trim() || !rightText.trim()) {
+    return null
+  }
+  if (leftWords.some(word => !word.text) || rightWords.some(word => !word.text)) {
+    return null
+  }
+
+  const leftStartMs = Number.isFinite(leftWords[0].start_ms) ? leftWords[0].start_ms : line?.start_ms
+  const leftEndMs = resolvedEndMs(wordIndex - 1)
+  const rightStartMs = rightWords[0].start_ms
+  const rightEndMs = resolvedEndMs(words.length - 1)
+
+  return {
+    leftText,
+    rightText,
+    leftStartMs,
+    leftEndMs,
+    rightStartMs,
+    rightEndMs,
+    leftWords,
+    rightWords,
+  }
+}

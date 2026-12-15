@@ -14,6 +14,7 @@ export function useEditLyricsV2WordTimingHotkeys({
   selectNextBoundary,
   resetBoundarySelection,
   deleteSelectedBoundaries,
+  splitLineAtSelectedBoundary,
 }) {
   const handleWordTimingKeyDown = event => {
     if (!isWordSyncAvailable.value) {
@@ -73,6 +74,9 @@ export function useEditLyricsV2WordTimingHotkeys({
           return
         case 'deleteSelectedSeparators':
           deleteSelectedBoundaries()
+          return
+        case 'splitLineAtSelectedSeparator':
+          splitLineAtSelectedBoundary?.()
           return
       }
     }

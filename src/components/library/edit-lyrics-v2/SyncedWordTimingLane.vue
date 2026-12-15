@@ -243,6 +243,7 @@ const emit = defineEmits([
   'play-line',
   'play-line-at-offset',
   'select-next-line',
+  'split-line-at-word',
   'seek'
 ])
 
@@ -726,6 +727,7 @@ const { bindWordTimingHotkeys, unbindWordTimingHotkeys } = useEditLyricsV2WordTi
   selectNextBoundary: () => selectNextBoundary(),
   resetBoundarySelection: () => resetBoundarySelection(),
   deleteSelectedBoundaries: () => handleDeleteSelectedBoundaries(),
+  splitLineAtSelectedBoundary: () => handleSplitLineAtSelectedBoundary(),
 })
 
 // Watch the selected line's identity AND its timestamps so that the lane window refreshes on deletions and changes.
@@ -749,6 +751,24 @@ watch(
   },
   { immediate: true }
 )
+
+// Split the line at the selected separator. The first and line-end separators
+// have no word on one side, so they do nothing.
+const handleSplitLineAtSelectedBoundary = () => {
+  const wordIndex = selectedBoundaryIndex.value
+  const currentWords = displayedWords.value
+  if (!Number.isInteger(wordIndex) || wordIndex <= 0 || wordIndex >= currentWords.length) {
+    return
+  }
+
+  cancelBoundaryInteraction()
+  emit('split-line-at-word', {
+    lineIndex: props.selectedLineIndex,
+    words: currentWords.map(word => ({ ...word })),
+    wordIndex,
+    keepWords: hasActualWords.value,
+  })
+}
 
 const handleResetWords = async () => {
   if (!isWordSyncAvailable.value) return
