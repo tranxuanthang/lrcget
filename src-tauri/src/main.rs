@@ -1458,7 +1458,7 @@ async fn play_track(
         return Err("Either track_id or file_path must be provided".to_string());
     };
 
-    let mut player_guard = app_state.player.lock().unwrap();
+    let mut player_guard = app_state.player();
     if let Some(ref mut player) = *player_guard {
         player.play(playable_track).map_err(|err| err.to_string())?;
     }
@@ -1642,7 +1642,7 @@ async fn get_track_ids_with_lyrics(app_state: State<'_, AppState>) -> Result<Vec
 
 #[tauri::command]
 fn pause_track(app_state: tauri::State<AppState>) -> Result<(), String> {
-    let mut player_guard = app_state.player.lock().map_err(|e| e.to_string())?;
+    let mut player_guard = app_state.player();
 
     if let Some(ref mut player) = *player_guard {
         player.pause();
@@ -1653,7 +1653,7 @@ fn pause_track(app_state: tauri::State<AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn resume_track(app_state: tauri::State<AppState>) -> Result<(), String> {
-    let mut player_guard = app_state.player.lock().map_err(|e| e.to_string())?;
+    let mut player_guard = app_state.player();
 
     if let Some(ref mut player) = *player_guard {
         player.resume();
@@ -1664,7 +1664,7 @@ fn resume_track(app_state: tauri::State<AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn seek_track(position: f64, app_state: tauri::State<AppState>) -> Result<(), String> {
-    let mut player_guard = app_state.player.lock().map_err(|e| e.to_string())?;
+    let mut player_guard = app_state.player();
 
     if let Some(ref mut player) = *player_guard {
         player.seek(position);
@@ -1675,7 +1675,7 @@ fn seek_track(position: f64, app_state: tauri::State<AppState>) -> Result<(), St
 
 #[tauri::command]
 fn stop_track(app_state: tauri::State<AppState>) -> Result<(), String> {
-    let mut player_guard = app_state.player.lock().map_err(|e| e.to_string())?;
+    let mut player_guard = app_state.player();
 
     if let Some(ref mut player) = *player_guard {
         player.stop();
@@ -1690,7 +1690,7 @@ fn set_volume(
     app_state: tauri::State<AppState>,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    let mut player_guard = app_state.player.lock().map_err(|e| e.to_string())?;
+    let mut player_guard = app_state.player();
 
     if let Some(ref mut player) = *player_guard {
         player.set_volume(volume);
@@ -1707,7 +1707,7 @@ fn set_volume(
 
 #[tauri::command]
 fn set_playback_speed(playback_speed: f64, app_state: tauri::State<AppState>) -> Result<(), String> {
-    let mut player_guard = app_state.player.lock().map_err(|e| e.to_string())?;
+    let mut player_guard = app_state.player();
 
     if let Some(ref mut player) = *player_guard {
         player.set_playback_speed(playback_speed);
@@ -1831,7 +1831,7 @@ async fn main() {
             let maybe_player = Player::new(initial_volume);
             match maybe_player {
                 Ok(player) => {
-                    *app_state.player.lock().unwrap() = Some(player);
+                    *app_state.player() = Some(player);
                 }
                 Err(e) => {
                     eprintln!("Failed to initialize audio player: {}", e);
@@ -1851,22 +1851,16 @@ async fn main() {
                     interval.tick().await;
                     {
                         let app_state: State<AppState> = handle_clone.state();
-                        let player_guard = app_state.player.lock();
+                        let mut player_guard = app_state.player();
 
-                        match player_guard {
-                            Ok(mut player_guard) => {
-                                if let Some(ref mut player) = *player_guard {
-                                    player.renew_state();
+                        if let Some(ref mut player) = *player_guard {
+                            player.renew_state();
 
-                                    let emit_player_state =
-                                        handle_clone.emit("player-state", &player);
+                            let emit_player_state = handle_clone.emit("player-state", &player);
 
-                                    if let Err(e) = emit_player_state {
-                                        eprintln!("Failed to emit player state: {}", e);
-                                    }
-                                }
+                            if let Err(e) = emit_player_state {
+                                eprintln!("Failed to emit player state: {}", e);
                             }
-                            Err(e) => eprintln!("Failed to lock player: {}", e),
                         }
                     }
                 }

@@ -181,6 +181,10 @@ struct Player {
 
 The player uses `PlayableTrack` to support both library tracks (from database) and arbitrary tracks (from file picker). This enables playback of tracks not present in the library database.
 
+Decoding (`player/decoder.rs`): `FileDecoder` implements Kira's streaming `Decoder` on top of Symphonia and is used instead of `StreamingSoundData::from_file`. It takes the sample rate from the first decoded packet rather than the container header, because MP4 headers can't hold rates above 65535 Hz (FFmpeg writes 0 or 48000 there for 96 kHz AAC, which made Kira panic or play at half speed, #412). If the container doesn't store the length (e.g. FLAC encoded to a pipe), it counts the packets once. `Player` is generic over the Kira backend (defaults to `DefaultBackend`) so tests can use `MockBackend`.
+
+Locking: commands and the state loop lock the player through `AppState::player()`, which recovers a poisoned mutex (clears the poison and stops the player) instead of failing every later call.
+
 Background loop (40ms) in `main.rs` emits `player-state` event.
 
 Volume persistence:
