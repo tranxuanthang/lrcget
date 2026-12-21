@@ -168,6 +168,7 @@ The player supports two types of tracks via a unified `PlayableTrack` type:
 
 - If `track.id` is present → Database track, fetches full data from SQLite
 - If only `track.file_path` is present → File-based track, metadata extracted from file or provided directly
+- If the backend can't play the file, `play_track` rejects and the error is shown as a toast
 
 This enables the V2 lyrics editor to support playback for:
 

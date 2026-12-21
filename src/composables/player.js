@@ -1,6 +1,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { useToast } from 'vue-toastification'
 
 const playingTrack = ref(null)
 const status = ref('stopped')
@@ -25,8 +26,11 @@ listen('reload-track-id', async event => {
 })
 
 export function usePlayer() {
+  const toast = useToast()
+
   const playTrack = track => {
     playingTrack.value = track
+    const showError = error => toast.error(`Failed to play track: ${error}`)
 
     // Determine if this is a database track or a file-based track
     if (track.id !== undefined && track.id !== null) {
@@ -39,7 +43,7 @@ export function usePlayer() {
         artistName: track.artist_name,
         albumArtistName: track.album_artist_name,
         duration: track.duration,
-      })
+      }).catch(showError)
     } else if (track.file_path) {
       // File-based track (from file picker) - use file_path with metadata
       invoke('play_track', {
@@ -50,7 +54,7 @@ export function usePlayer() {
         artistName: track.artist_name,
         albumArtistName: track.album_artist_name,
         duration: track.duration,
-      })
+      }).catch(showError)
     }
   }
 
