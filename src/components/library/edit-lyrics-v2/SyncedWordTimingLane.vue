@@ -178,10 +178,11 @@
 
           <div
             v-if="dragState"
-            class="absolute inset-y-0 z-20 pointer-events-none"
+            class="absolute inset-y-0 z-[60] pointer-events-none"
             :style="{ left: `${timeToPercent(dragState.currentStartMs)}%` }"
           >
             <div
+              v-if="!isEdgeDrag"
               class="absolute top-0 bottom-0 w-[3px] -translate-x-1/2 bg-neutral-600 dark:bg-neutral-300 ring-1 ring-neutral-500/25"
             />
             <div
@@ -194,9 +195,9 @@
           <button
             v-if="displayedWords.length > 0"
             type="button"
-            class="button button-primary absolute left-0 top-0 bottom-0 z-40 w-3.5 p-0 rounded-l cursor-ew-resize"
-            title="Nudge line start earlier (drag to trim)"
-            @pointerdown="handleBoundaryPointerDown(0, $event)"
+            class="button button-primary absolute left-0 top-0 bottom-0 z-40 w-3.5 p-0 rounded-l"
+            title="Nudge line start earlier"
+            @pointerdown.stop.prevent="disarmTimelineClick"
             @click.stop="handleEdgeClick('rewind-line')"
           >
             <ChevronLeft class="w-3 h-3" />
@@ -205,13 +206,40 @@
           <button
             v-if="displayedWords.length > 0"
             type="button"
-            class="button button-primary absolute right-0 top-0 bottom-0 z-40 w-3.5 p-0 rounded-r cursor-ew-resize"
-            title="Nudge line end later (drag to trim)"
-            @pointerdown="handleBoundaryPointerDown(displayedWords.length, $event)"
+            class="button button-primary absolute right-0 top-0 bottom-0 z-40 w-3.5 p-0 rounded-r"
+            title="Nudge line end later"
+            @pointerdown.stop.prevent="disarmTimelineClick"
             @click.stop="handleEdgeClick('forward-end')"
           >
             <ChevronRight class="w-3 h-3" />
           </button>
+
+          <!-- Drag-only edge handles: just inside the nudge buttons, on top of them while dragged -->
+          <div
+            v-if="displayedWords.length > 0"
+            class="group absolute left-3.5 top-0 bottom-0 z-50 w-2 cursor-ew-resize"
+            :style="getEdgeHandleStyle(0)"
+            title="Drag to trim line start"
+            @pointerdown="handleBoundaryPointerDown(0, $event)"
+          >
+            <span
+              class="absolute top-0 bottom-0 w-1 transition-colors duration-150 ease-linear"
+              :class="getEdgeBarClass(0)"
+            />
+          </div>
+
+          <div
+            v-if="displayedWords.length > 0"
+            class="group absolute right-3.5 top-0 bottom-0 z-50 w-2 cursor-ew-resize"
+            :style="getEdgeHandleStyle(displayedWords.length)"
+            title="Drag to trim line end"
+            @pointerdown="handleBoundaryPointerDown(displayedWords.length, $event)"
+          >
+            <span
+              class="absolute top-0 bottom-0 w-1 transition-colors duration-150 ease-linear"
+              :class="getEdgeBarClass(displayedWords.length)"
+            />
+          </div>
         </div>
 
         <!-- Current playhead indicator, spanning the spectrogram and timeline -->
@@ -439,7 +467,6 @@ const {
   boundaryIndexes,
   selectedBoundaryIndex,
   selectedBoundaryIndices,
-  isDraggingBoundary,
   startBoundaryDrag,
   selectBoundary,
   isBoundarySelected,
@@ -528,16 +555,53 @@ const handleTimelinePointerDown = () => {
   isTimelineClickArmed.value = true
 }
 
-const handleBoundaryPointerDown = (rightWordIndex, event) => {
+const disarmTimelineClick = () => {
   isTimelineClickArmed.value = false
+}
+
+const handleBoundaryPointerDown = (rightWordIndex, event) => {
+  disarmTimelineClick()
   startBoundaryDrag(rightWordIndex, event, clientXToTime)
 }
 
+// Nudge buttons never start a drag, so a click on one is always a nudge.
 const handleEdgeClick = eventName => {
-  if (isDraggingBoundary.value || !isWordSyncAvailable.value) {
+  if (!isWordSyncAvailable.value) {
     return
   }
   emit(eventName, props.selectedLineIndex)
+}
+
+const isEdgeDragged = rightWordIndex => dragState.value?.rightWordIndex === rightWordIndex
+
+const isEdgeDrag = computed(() => isEdgeDragged(0) || isEdgeDragged(displayedWords.value.length))
+
+// Inline offsets override the resting class so the bar's outer edge follows the drag.
+const getEdgeHandleStyle = rightWordIndex => {
+  if (!isEdgeDragged(rightWordIndex)) {
+    return undefined
+  }
+
+  const percent = timeToPercent(dragState.value.currentStartMs)
+  const offset = rightWordIndex === 0 ? { left: `${percent}%` } : { right: `${100 - percent}%` }
+  return { ...offset, zIndex: 60 }
+}
+
+const getEdgeBarClass = rightWordIndex => {
+  const isStart = rightWordIndex === 0
+
+  if (isEdgeDragged(rightWordIndex)) {
+    return [
+      isStart ? 'left-0' : 'right-0',
+      'bg-neutral-600 dark:bg-neutral-300 ring-1 ring-neutral-500/25',
+    ]
+  }
+
+  // A 1px gap keeps the resting bar from reading as the nudge button's border.
+  return [
+    isStart ? 'left-px' : 'right-px',
+    'bg-hoa-1500 group-hover:bg-neutral-600 dark:group-hover:bg-neutral-300 group-hover:ring-1 group-hover:ring-neutral-500/25',
+  ]
 }
 
 const seekToClientX = event => emit('seek', clientXToTime(event.clientX) / 1000)
