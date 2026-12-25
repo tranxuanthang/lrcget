@@ -10,11 +10,40 @@ export const TAP_SECONDS = 0.15
 
 export const recordedEnd = beat => beat.t + (beat.len ?? DEFAULT_BEAT_LENGTH)
 
-const overlaps = (a, b) => a.t < recordedEnd(b) && recordedEnd(a) > b.t
+// Taps closer than this are the same beat recorded again. Shorter than their
+// flash: fast beats come every 100 ms or so, and each one counts.
+const SAME_TAP = 0.08
+const coveredEnd = beat => beat.t + (beat.len ?? SAME_TAP)
+const overlaps = (a, b) => a.t < coveredEnd(b) && coveredEnd(a) > b.t
 
-// `beat` replaces whatever it overlaps, so a part can be recorded again on top
-export const putBeat = (beats, beat) =>
-  [...beats.filter(other => !overlaps(other, beat)), beat].sort((a, b) => a.t - b.t)
+// `added` replace the beats they overlap, so a part can be recorded again on
+// top, but never each other
+export const putBeats = (beats, added) =>
+  [...beats.filter(other => !added.some(beat => overlaps(other, beat))), ...added].sort(
+    (a, b) => a.t - b.t
+  )
+
+// The times in `order` (as they were recorded) that belong to the same take as a
+// beat at `t`: going back in the song starts another take.
+export const currentTake = (order, t) => {
+  let from = order.length
+  let next = t
+  while (from > 0 && order[from - 1] < next) next = order[--from]
+  return order.slice(from)
+}
+
+// Adds a beat that was just recorded. It replaces beats of earlier takes; one of
+// its own take at most gets shorter, however fast they follow each other.
+export const recordBeat = (beats, beat, order) => {
+  const take = new Set(currentTake(order, beat.t))
+  const own = beats
+    .filter(other => take.has(other.t))
+    .map(other =>
+      other.len && other.t + other.len > beat.t ? { ...other, len: round(beat.t - other.t) } : other
+    )
+  const earlier = beats.filter(other => !take.has(other.t))
+  return [...putBeats(earlier, [beat]), ...own].sort((a, b) => a.t - b.t)
+}
 
 // The beat of a key held from `start` to `end` (song time)
 export const heldBeat = (start, end) => {
@@ -82,7 +111,7 @@ export const groupBeats = (recorded, sections, { gap, before, after, duration, c
     return {
       index: section.index,
       end: round(Math.max(section.end, end)),
-      beats: beats.reduce(putBeat, section.beats),
+      beats: putBeats(section.beats, beats),
     }
   })
   const endOf = section => extended.find(e => e.index === section.index)?.end ?? section.end
@@ -93,8 +122,9 @@ export const groupBeats = (recorded, sections, { gap, before, after, duration, c
     const previous = groups[i - 1]
     const next = groups[i + 1]
     const margins = { before, after }
+    // a flash may last longer than the time to the next fast beat
     let start = previous
-      ? shareRoom(recordedEnd(previous[previous.length - 1]), first, margins)[1]
+      ? Math.min(first, shareRoom(recordedEnd(previous[previous.length - 1]), first, margins)[1])
       : Math.max(0, first - before)
     let end = Math.min(limit, last + after)
     if (next) end = Math.min(shareRoom(last, next[0].t, margins)[0], next[0].t)

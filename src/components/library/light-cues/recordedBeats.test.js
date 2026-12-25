@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupBeats, heldBeat, putBeat } from './recordedBeats.js'
+import { groupBeats, heldBeat, putBeats, recordBeat } from './recordedBeats.js'
 
 const beat = (t, len = null, color = null) => ({ t, color, len })
 const options = { gap: 2, before: 0.4, after: 0.4, duration: 200 }
@@ -11,15 +11,57 @@ describe('heldBeat', () => {
   })
 })
 
-describe('putBeat', () => {
+describe('putBeats', () => {
   it('replaces the beats it overlaps and keeps the order', () => {
     const beats = [beat(1, 0.5), beat(2, 0.5), beat(3, 0.5)]
-    expect(putBeat(beats, beat(1.9, 0.4)).map(b => b.t)).toEqual([1, 1.9, 3])
-    expect(putBeat(beats, beat(1.6, 0.2)).map(b => b.t)).toEqual([1, 1.6, 2, 3])
+    expect(putBeats(beats, [beat(1.9, 0.4)]).map(b => b.t)).toEqual([1, 1.9, 3])
+    expect(putBeats(beats, [beat(1.6, 0.2)]).map(b => b.t)).toEqual([1, 1.6, 2, 3])
+  })
+})
+
+describe('recordBeat', () => {
+  const record = (times, len = null, beats = [], order = []) => {
+    for (const t of times) {
+      beats = recordBeat(beats, beat(t, len), order)
+      order.push(t)
+    }
+    return { beats, order }
+  }
+  const fast = Array.from({ length: 20 }, (_, i) => Math.round((10 + i * 0.06) * 1000) / 1000)
+
+  it('keeps every beat of a take, however fast', () => {
+    expect(record(fast).beats.map(b => b.t)).toEqual(fast)
+  })
+
+  it('shortens a held beat that the next one of the take cuts off', () => {
+    const { beats } = record([10, 10.195], 0.2)
+    expect(beats).toEqual([beat(10, 0.195), beat(10.195, 0.2)])
+  })
+
+  it('replaces an earlier take after going back', () => {
+    const first = record([10, 10.12, 10.24, 10.36, 12])
+    const again = [10.03, 10.15, 10.27, 10.39]
+    const { beats } = record(again, null, first.beats, first.order)
+    expect(beats.map(b => b.t)).toEqual([...again, 12])
+  })
+
+  it('adds a tap that was missing between two fast ones', () => {
+    const first = record([10, 10.24, 10.36])
+    const { beats } = record([10.12], null, first.beats, first.order)
+    expect(beats.map(b => b.t)).toEqual([10, 10.12, 10.24, 10.36])
   })
 })
 
 describe('groupBeats', () => {
+  it('keeps fast taps when making sections, also inside an existing one', () => {
+    const recorded = Array.from({ length: 8 }, (_, i) => beat(Math.round(1000 + i * 9) / 100))
+    const { created } = groupBeats(recorded, [], { ...options, cuts: [recorded[4].t] })
+    expect(created.map(s => s.beats.length)).toEqual([4, 4])
+    expect(created[1].start).toBe(recorded[4].t)
+    const { extended } = groupBeats(recorded, [{ start: 9, end: 12, beats: [] }], options)
+    expect(extended[0].beats).toEqual(recorded)
+  })
+
   it('cuts at long pauses, with room before the first and after the last beat', () => {
     const recorded = [beat(10, 0.5), beat(11.8, 0.5), beat(20), beat(20.5, 0.3)]
     expect(groupBeats(recorded, [], options)).toEqual({

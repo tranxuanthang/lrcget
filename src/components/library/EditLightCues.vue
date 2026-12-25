@@ -281,7 +281,7 @@ import {
   splitAtCuts,
   suggestedType,
 } from '@/components/library/light-cues/matchedBeats.js'
-import { groupBeats, heldBeat, putBeat } from '@/components/library/light-cues/recordedBeats.js'
+import { groupBeats, heldBeat, recordBeat } from '@/components/library/light-cues/recordedBeats.js'
 import { usePlayer } from '@/composables/player.js'
 import { useGlobalState } from '@/composables/global-state.js'
 import ContentSave from '~icons/mdi/content-save'
@@ -857,7 +857,7 @@ const stopRecording = () => {
   const { start } = held.value
   held.value = null
   const beat = heldBeat(start, tapTime())
-  recorded.value = putBeat(recorded.value, beat)
+  recorded.value = recordBeat(recorded.value, beat, recordOrder)
   recordOrder.push(beat.t)
   touch()
 }
