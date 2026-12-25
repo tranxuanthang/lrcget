@@ -188,8 +188,13 @@ export function useEditLyricsV2WordBoundaryDrag({
     updateDragPosition(event.clientX, dragStartPos.value.clientXToTime)
   }
 
-  const handlePointerUp = () => {
+  const handlePointerUp = event => {
     if (dragState.value) {
+      // Commit where the button was released; a pointercancel keeps the last preview.
+      if (event?.type === 'pointerup') {
+        updateDragPosition(event.clientX, dragStartPos.value.clientXToTime)
+      }
+
       commitBoundary({
         rightWordIndex: dragState.value.rightWordIndex,
         startMs: dragState.value.currentStartMs,
