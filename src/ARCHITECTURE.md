@@ -127,7 +127,8 @@ Shared fields are `export_txt`, `export_lrc`, and `export_embedded`. `auto_expor
 - Word boundaries: moving a word's start also sets the previous word's `end_ms`; segments whose start passes their end show a warning
 - Reset behavior: clears persisted word timings and reloads default (non-persisted) segmentation
 - Line start/end edits: the first word's start and the last word's explicit `end_ms` move with the line; later word starts cascade forward to keep a minimum gap
-- Lane edge arrows: a click nudges the line start/end outward, a drag trims it inward
+- Lane edges: the arrow buttons only nudge the line start/end outward on click and never start a drag; a drag-only `hoa-1500` handle just inside each arrow trims inward and draws over the arrow while dragged
+- Boundary drags commit at the release position: a release over an arrow keeps that position without clicking it, a release past the lane edge cancels the trim
 - Selection behavior: selecting a synced line starts at the second boundary by default
 - Synced line operations: rows have a `sync-end-to-next` button, inserted lines are pre-timed from their neighbors, and overlapping lines are tinted
 - Line identity: synced lines carry an in-memory `id` (stripped on save) used for v-for keys and selection, so edits can re-sort lines by `start_ms`
