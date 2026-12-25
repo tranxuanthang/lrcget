@@ -8,6 +8,7 @@ pub mod decoder;
 pub mod export;
 pub mod library;
 pub mod light_cues;
+pub mod cue_align;
 pub mod cue_preview;
 pub mod lrclib;
 pub mod lyricsfile;
@@ -1755,6 +1756,15 @@ async fn generate_cue_beats(
     .await
 }
 
+#[tauri::command]
+async fn match_cue_beats(
+    file_path: String,
+    sections: Vec<cue_align::Marked>,
+    app_handle: AppHandle,
+) -> Result<Vec<cue_align::Match>, String> {
+    cue_align::match_beats(&app_handle, &file_path, sections).await
+}
+
 #[tokio::main]
 async fn main() {
     let builder = tauri::Builder::default()
@@ -1836,6 +1846,7 @@ async fn main() {
             load_light_cues,
             save_light_cues,
             generate_cue_beats,
+            match_cue_beats,
             get_cue_stems,
             set_cue_preview,
             get_cue_preview_status,

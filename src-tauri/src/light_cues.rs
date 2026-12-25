@@ -195,13 +195,13 @@ pub async fn separate_all(app: &AppHandle, file_path: &str) -> Result<BTreeMap<S
 // ---------------------------------------------------------------- beats
 
 /// What to listen to when generating beats for a section.
-struct Detector {
-    stem: Option<&'static str>, // None = the full mix
+pub(crate) struct Detector {
+    pub(crate) stem: Option<&'static str>, // None = the full mix
     lowpass_hz: Option<f32>,
     min_gap: f64, // seconds between beats
 }
 
-fn detector(source: &str) -> Result<Detector, String> {
+pub(crate) fn detector(source: &str) -> Result<Detector, String> {
     Ok(match source {
         "kick" => Detector { stem: Some("drums"), lowpass_hz: Some(150.0), min_gap: 0.12 },
         "drums" => Detector { stem: Some("drums"), lowpass_hz: None, min_gap: 0.09 },
@@ -241,21 +241,37 @@ pub async fn generate_beats(
 
     let offset = start_ms as f64 / 1000.0;
     Ok(detect_onsets(&slice.samples, slice.sample_rate, &det, sensitivity)
+        .onsets
         .into_iter()
-        .map(|t| round_ms(t + offset))
+        .map(|onset| round_ms(onset.time + offset))
         .filter(|t| *t >= start && *t < end)
         .collect())
 }
 
-fn round_ms(t: f64) -> f64 {
+pub(crate) fn round_ms(t: f64) -> f64 {
     (t * 1000.0).round() / 1000.0
 }
 
+pub(crate) const HOP_SECONDS: f64 = 0.005;
+
+pub(crate) struct Onset {
+    pub(crate) time: f64,
+    pub(crate) strength: f64,
+}
+
+/// What `detect_onsets` heard: the onsets and the loudness (log RMS) per hop.
+#[derive(Default)]
+pub(crate) struct Heard {
+    pub(crate) onsets: Vec<Onset>,
+    pub(crate) loudness: Vec<f64>,
+}
+
 /// Energy-rise onset detector: RMS envelope in 5 ms hops (optionally low-passed
-/// first), its rise over 10 ms, then peaks above an adaptive threshold.
-fn detect_onsets(samples: &[f32], sample_rate: u32, det: &Detector, sensitivity: f64) -> Vec<f64> {
+/// first), its rise over 10 ms, then peaks above an adaptive threshold, whose
+/// exact start `refine_onset` finds.
+pub(crate) fn detect_onsets(samples: &[f32], sample_rate: u32, det: &Detector, sensitivity: f64) -> Heard {
     if samples.is_empty() || sample_rate == 0 {
-        return Vec::new();
+        return Heard::default();
     }
     let sr = sample_rate as f64;
 
@@ -264,11 +280,11 @@ fn detect_onsets(samples: &[f32], sample_rate: u32, det: &Detector, sensitivity:
         None => samples.to_vec(),
     };
 
-    let hop = ((sr * 0.005) as usize).max(1);
+    let hop = ((sr * HOP_SECONDS) as usize).max(1);
     let win = hop * 4;
     let frames = filtered.len().saturating_sub(win) / hop + 1;
     if frames < 4 {
-        return Vec::new();
+        return Heard::default();
     }
 
     let env: Vec<f64> = (0..frames)
@@ -286,7 +302,7 @@ fn detect_onsets(samples: &[f32], sample_rate: u32, det: &Detector, sensitivity:
     let max_flux = flux.iter().cloned().fold(0.0, f64::max);
     let max_env = env.iter().cloned().fold(0.0, f64::max);
     if max_flux <= 0.0 {
-        return Vec::new();
+        return Heard { onsets: Vec::new(), loudness: env };
     }
 
     let s = sensitivity.clamp(0.0, 1.0);
@@ -326,11 +342,47 @@ fn detect_onsets(samples: &[f32], sample_rate: u32, det: &Detector, sensitivity:
         }
     }
 
-    // the rise is measured against 2 hops earlier: the hit starts about one hop before
-    onsets
+    let onsets = onsets
         .into_iter()
-        .map(|(i, _)| (i.saturating_sub(1) * hop) as f64 / sr)
-        .collect()
+        .map(|(i, strength)| Onset {
+            time: refine_onset(&filtered, i.saturating_sub(1) * hop, sr),
+            strength,
+        })
+        .collect();
+    Heard { onsets, loudness: env }
+}
+
+/// The 20 ms windows of the detector see a hit about 16 ms before it starts.
+/// This looks around `near` (a sample index) with 6 ms windows every 1 ms, and
+/// returns the time where the steepest rise has made a quarter of its way up.
+fn refine_onset(samples: &[f32], near: usize, sr: f64) -> f64 {
+    const WINDOW: usize = 6; // ms, also the span the rise is measured over
+    let ms = ((sr * 0.001) as usize).max(1);
+    let from = near.saturating_sub(30 * ms);
+    let to = (near + 70 * ms).min(samples.len());
+    let window = WINDOW * ms;
+    if to < from + window + WINDOW * ms + ms {
+        return near as f64 / sr;
+    }
+
+    let env: Vec<f64> = (0..(to - from - window) / ms)
+        .map(|i| {
+            let chunk = &samples[from + i * ms..from + i * ms + window];
+            let energy = chunk.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>() / window as f64;
+            (1.0 + 100.0 * energy.sqrt()).ln()
+        })
+        .collect();
+    let mut peak = WINDOW;
+    for i in WINDOW..env.len() {
+        if env[i] - env[i - WINDOW] > env[peak] - env[peak - WINDOW] {
+            peak = i;
+        }
+    }
+    let foot = env[peak - WINDOW];
+    let level = foot + 0.25 * (env[peak] - foot);
+    let start = (peak - WINDOW..peak).find(|i| env[*i] >= level).unwrap_or(peak);
+    // a window rises when its end reaches the hit
+    (from + start * ms + window) as f64 / sr
 }
 
 fn lowpass(samples: &[f32], cutoff_hz: f32, sample_rate: u32) -> Vec<f32> {
@@ -372,10 +424,10 @@ mod tests {
             }
         }
         let det = detector("kick").unwrap();
-        let onsets = detect_onsets(&samples, sr, &det, 0.5);
+        let onsets: Vec<f64> = detect_onsets(&samples, sr, &det, 0.5).onsets.iter().map(|o| o.time).collect();
         assert_eq!(onsets.len(), 4, "{onsets:?}");
         for (k, t) in onsets.iter().enumerate() {
-            assert!((t - (0.25 + k as f64 * 0.5)).abs() < 0.02, "{onsets:?}");
+            assert!((t - (0.25 + k as f64 * 0.5)).abs() < 0.006, "{onsets:?}");
         }
     }
 }

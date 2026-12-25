@@ -1,0 +1,258 @@
+<template>
+  <div
+    class="flex flex-col gap-1.5 px-2 py-2 rounded-lg bg-neutral-100 dark:bg-neutral-800 shrink-0 text-xs text-neutral-600 dark:text-neutral-400"
+  >
+    <div class="flex items-center gap-2">
+      <button
+        class="button text-xs h-7 px-3 rounded-full select-none"
+        :class="held ? 'bg-red-500 text-white' : 'button-normal'"
+        title="While the song plays, hold R (or this button) for as long as each light should last. A quick tap records a short flash."
+        @pointerdown="press"
+        @pointerup="emit('release')"
+        @pointercancel="emit('release')"
+      >
+        <Record class="mr-1" :class="{ 'text-red-500': !held }" /> Hold R
+      </button>
+
+      <!-- the whole song: sections, and the recorded beats in the groups they would make -->
+      <div
+        ref="stripEl"
+        class="relative grow h-7 min-w-0 rounded bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-600 overflow-hidden cursor-pointer"
+        title="Recorded beats, whole song (click to seek)"
+        @click="seek"
+      >
+        <div
+          v-for="section in finished"
+          :key="section.id"
+          class="absolute top-0 bottom-0 bg-neutral-300/70 dark:bg-neutral-700/70"
+          :style="span(section.start, section.end)"
+        />
+        <div
+          v-for="group in groups"
+          :key="group.start"
+          class="absolute top-0 bottom-0 bg-hoa-1000/20 border-x border-hoa-1000"
+          :style="span(group.start, group.end)"
+        />
+        <div
+          v-for="beat in beats"
+          :key="beat.t"
+          class="absolute top-1.5 bottom-1.5 min-w-[2px] rounded-sm"
+          :class="color"
+          :style="span(beat.t, recordedEnd(beat))"
+        />
+        <div
+          v-if="held"
+          class="absolute top-0.5 bottom-0.5 min-w-[3px] bg-red-500"
+          :style="span(held.start, Math.max(held.start, progress))"
+        />
+        <div
+          class="absolute top-0 bottom-0 w-px bg-red-500"
+          :style="{ left: `${percent(progress)}%` }"
+        />
+      </div>
+      <span class="shrink-0 tabular-nums w-20 text-right">{{ beats.length }} recorded</span>
+    </div>
+
+    <div v-if="beats.length || undoLabel" class="flex items-center gap-3">
+      <template v-if="beats.length">
+        <button
+          class="button text-xs px-3 py-1 rounded-full"
+          :class="isMaking ? 'button-disabled' : 'button-primary'"
+          :disabled="isMaking"
+          title="Turn the recorded beats into sections (M)"
+          @click="emit('make')"
+        >
+          <CallSplit class="mr-1" /> {{ makeLabel }}
+        </button>
+        <label
+          v-for="field in FIELDS"
+          :key="field.key"
+          class="flex items-center gap-1"
+          :title="field.title"
+        >
+          {{ field.label }}
+          <input
+            :value="settings[field.key]"
+            type="number"
+            min="0"
+            :max="field.max"
+            :step="field.step"
+            class="w-14 h-6 px-1 rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-xs"
+            @input="setNumber(field, $event.target)"
+            @keydown.enter="$event.target.blur()"
+          />
+          s
+        </label>
+        <label
+          class="flex items-center gap-1"
+          title="Beat type of the new sections. Auto listens to the stems and picks it for each one"
+        >
+          Type
+          <select
+            :value="type"
+            class="bg-transparent outline-none cursor-pointer"
+            @change="pickType"
+          >
+            <option value="auto" :disabled="!canMatch">Auto</option>
+            <option v-for="key in CUE_TYPE_KEYS" :key="key" :value="key">
+              {{ CUE_TYPES[key].label }}
+            </option>
+          </select>
+        </label>
+        <label
+          class="flex items-center gap-1"
+          :class="{ 'opacity-50': !canMatch }"
+          :title="
+            canMatch
+              ? 'Move the recorded beats to where the sound really starts'
+              : 'Needs the stems: use &quot;Generate stems&quot;'
+          "
+        >
+          <input
+            type="checkbox"
+            :checked="canMatch && settings.align"
+            :disabled="!canMatch"
+            @change="setAlign"
+          />
+          Align
+        </label>
+      </template>
+      <div class="grow" />
+      <button
+        v-if="undoLabel"
+        class="button button-normal text-xs px-2 py-1 rounded"
+        title="Go back to how it was before"
+        @click="emit('undo')"
+      >
+        <Undo class="mr-1" /> {{ undoLabel }}
+      </button>
+      <template v-if="beats.length">
+        <button
+          class="button button-normal text-xs px-2 py-1 rounded"
+          title="Remove the beat recorded last (Shift+R)"
+          @click="emit('remove-last')"
+        >
+          <Undo class="mr-1" /> Last
+        </button>
+        <button
+          class="button button-normal text-xs px-2 py-1 rounded"
+          title="Remove all recorded beats"
+          @click="emit('clear')"
+        >
+          <Close class="mr-1" /> Clear
+        </button>
+      </template>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, ref } from 'vue'
+import CallSplit from '~icons/mdi/call-split'
+import Close from '~icons/mdi/close'
+import Record from '~icons/mdi/record'
+import Undo from '~icons/mdi/undo'
+import { CUE_TYPES, CUE_TYPE_KEYS, cueType } from './cueTypes.js'
+import { recordedEnd } from './recordedBeats.js'
+
+const FIELDS = [
+  {
+    key: 'gap',
+    label: 'Pause',
+    max: 30,
+    step: 0.25,
+    title: 'A new section starts after a pause longer than this',
+  },
+  {
+    key: 'before',
+    label: 'Before',
+    max: 5,
+    step: 0.1,
+    title:
+      'How long before its first beat a section starts (the lamps rest, so the beat stands out)',
+  },
+  {
+    key: 'after',
+    label: 'After',
+    max: 5,
+    step: 0.1,
+    title: 'How long after its last beat a section ends',
+  },
+]
+
+const props = defineProps({
+  beats: { type: Array, required: true },
+  held: { type: Object, default: null }, // { start } while a beat is being recorded
+  sections: { type: Array, required: true },
+  plan: { type: Object, required: true }, // what groupBeats would do now
+  settings: { type: Object, required: true }, // { gap, before, after } seconds, type, align
+  fallbackType: { type: String, required: true }, // instead of Auto without stems
+  canMatch: { type: Boolean, default: false }, // the stems are there
+  isMaking: { type: Boolean, default: false },
+  duration: { type: Number, default: 0 },
+  progress: { type: Number, default: 0 },
+  undoLabel: { type: String, default: null },
+})
+
+const emit = defineEmits([
+  'press',
+  'release',
+  'make',
+  'undo',
+  'remove-last',
+  'clear',
+  'seek',
+  'update:settings',
+])
+
+const stripEl = ref(null)
+const type = computed(() =>
+  props.settings.type === 'auto' && !props.canMatch ? props.fallbackType : props.settings.type
+)
+const color = computed(() => cueType(type.value).color)
+const groups = computed(() => props.plan.created)
+const finished = computed(() => props.sections.filter(s => Number.isFinite(s.end)))
+const makeLabel = computed(() => {
+  const { created, extended } = props.plan
+  const parts = []
+  if (created.length) parts.push(`make ${created.length} section${created.length > 1 ? 's' : ''}`)
+  if (extended.length) parts.push(`add to ${extended.length}`)
+  const text = parts.join(', ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+})
+
+const percent = t => (props.duration > 0 ? Math.min(100, (t / props.duration) * 100) : 0)
+const span = (start, end) => ({
+  left: `${percent(start)}%`,
+  width: `${percent(end) - percent(start)}%`,
+})
+
+const press = event => {
+  if (event.button !== 0) return
+  // keeps the release even if the mouse leaves the button meanwhile
+  event.currentTarget.setPointerCapture(event.pointerId)
+  emit('press')
+}
+
+const seek = event => {
+  const rect = stripEl.value.getBoundingClientRect()
+  emit('seek', ((event.clientX - rect.left) / rect.width) * props.duration)
+}
+
+const setNumber = (field, input) => {
+  const value = Number(input.value)
+  if (input.value === '' || !(value >= 0)) return
+  emit('update:settings', { ...props.settings, [field.key]: Math.min(field.max, value) })
+}
+
+// the shortcuts don't work while the list has the focus
+const pickType = event => {
+  emit('update:settings', { ...props.settings, type: event.target.value })
+  event.target.blur()
+}
+
+const setAlign = event => {
+  emit('update:settings', { ...props.settings, align: event.target.checked })
+  event.target.blur()
+}
+</script>

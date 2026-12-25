@@ -1,0 +1,109 @@
+// Beats recorded by holding a key while the song plays, and how they are cut
+// into sections. Beats are { t, color, len } like everywhere in the editor.
+import { DEFAULT_BEAT_LENGTH } from './cueTypes.js'
+
+const EPSILON = 1e-6
+const round = t => Math.round(t * 1000) / 1000
+
+// a key held for less than this is a tap: the default short flash
+export const TAP_SECONDS = 0.15
+
+export const recordedEnd = beat => beat.t + (beat.len ?? DEFAULT_BEAT_LENGTH)
+
+const overlaps = (a, b) => a.t < recordedEnd(b) && recordedEnd(a) > b.t
+
+// `beat` replaces whatever it overlaps, so a part can be recorded again on top
+export const putBeat = (beats, beat) =>
+  [...beats.filter(other => !overlaps(other, beat)), beat].sort((a, b) => a.t - b.t)
+
+// The beat of a key held from `start` to `end` (song time)
+export const heldBeat = (start, end) => {
+  const held = end - start
+  return { t: round(start), color: null, len: held >= TAP_SECONDS ? round(held) : null }
+}
+
+// Where the section before a pause ends and the next one starts. When the pause
+// is too short for both margins they share it, and touch.
+export const shareRoom = (from, to, { before, after }) => {
+  const room = Math.max(0, to - from)
+  const wanted = before + after
+  if (room >= wanted) return [from + after, to - before]
+  const border = from + (room * after) / wanted
+  return [border, border]
+}
+
+// Cuts the recorded beats where there are more than `gap` seconds between the
+// end of one and the start of the next. Each section starts `before` seconds
+// before its first beat and ends `after` seconds after its last one ends; when
+// two sections don't have room for both, they share what there is and touch.
+//
+// They are also cut before the beats at the times in `cuts`, where the type of
+// the beats changes.
+//
+// Beats inside an existing finished section are added to it instead (its end
+// moves if they need more room), and new sections never run over existing ones.
+//
+// Returns { created: [{ start, end, beats }], extended: [{ index, end, beats }] },
+// `index` being the section's place in `sections`.
+export const groupBeats = (recorded, sections, { gap, before, after, duration, cuts = [] }) => {
+  const limit = duration > 0 ? duration : Infinity
+  const taken = sections
+    .map((section, index) => ({ ...section, index }))
+    .filter(section => Number.isFinite(section.end) && section.end > section.start)
+    .sort((a, b) => a.start - b.start)
+
+  const inside = new Map()
+  const free = []
+  for (const beat of [...recorded].sort((a, b) => a.t - b.t)) {
+    const section = taken.find(s => beat.t >= s.start && beat.t < s.end)
+    if (!section) free.push(beat)
+    else inside.set(section, [...(inside.get(section) ?? []), beat])
+  }
+
+  const groups = []
+  for (const beat of free) {
+    const group = groups[groups.length - 1]
+    const last = group?.[group.length - 1]
+    const separated =
+      !last ||
+      beat.t - recordedEnd(last) > gap + EPSILON ||
+      cuts.includes(beat.t) ||
+      taken.some(s => s.start >= last.t && s.start < beat.t)
+    if (separated) groups.push([beat])
+    else group.push(beat)
+  }
+
+  const extended = [...inside].map(([section, beats]) => {
+    const next = Math.min(limit, ...taken.filter(s => s.start >= section.end).map(s => s.start))
+    const nextBeat = Math.min(Infinity, ...free.filter(b => b.t >= section.end).map(b => b.t))
+    const wanted = recordedEnd(beats[beats.length - 1])
+    // only a beat that sticks out needs a later end
+    const end = wanted > section.end ? Math.min(wanted + after, next, nextBeat) : section.end
+    return {
+      index: section.index,
+      end: round(Math.max(section.end, end)),
+      beats: beats.reduce(putBeat, section.beats),
+    }
+  })
+  const endOf = section => extended.find(e => e.index === section.index)?.end ?? section.end
+
+  const created = groups.map((beats, i) => {
+    const first = beats[0].t
+    const last = recordedEnd(beats[beats.length - 1])
+    const previous = groups[i - 1]
+    const next = groups[i + 1]
+    const margins = { before, after }
+    let start = previous
+      ? shareRoom(recordedEnd(previous[previous.length - 1]), first, margins)[1]
+      : Math.max(0, first - before)
+    let end = Math.min(limit, last + after)
+    if (next) end = Math.min(shareRoom(last, next[0].t, margins)[0], next[0].t)
+    for (const section of taken) {
+      if (section.start <= first) start = Math.max(start, Math.min(first, endOf(section)))
+      else end = Math.min(end, section.start)
+    }
+    return { start: round(start), end: round(end), beats }
+  })
+
+  return { created, extended }
+}

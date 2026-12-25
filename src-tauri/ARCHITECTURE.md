@@ -29,6 +29,7 @@ src-tauri/
 │   ├── library.rs           # High-level library API
 │   ├── decoder.rs           # Symphonia-based audio slice decoder (mono f32)
 │   ├── vocal_stem.rs        # Demucs vocal-stem lookup/separation for the V2 editor
+│   ├── cue_align.rs         # Beats marked by hand vs. the stems: suggested type, exact times
 │   ├── cue_preview.rs       # Live UDP preview of the light-cue editor on HyperHDR
 │   ├── light_cues.rs        # Light-cue files for HyperHDR: folder setting, load/save, 4-stem Demucs, beat detection
 │   ├── scanner/             # Incremental file scanning (NEW)
@@ -471,10 +472,14 @@ The following deprecated functions were removed from `db.rs` (no longer used):
 Per-song beat sequences for HyperHDR, played back by the user's youtube-music `light-cues` plugin (which matches files by artist, title and duration and sends them over UDP).
 
 - **Folder setting:** `light-cues.json` in the app config dir (`{ "folder": ... }`), not SQLite. Commands `get_light_cues_folder` / `set_light_cues_folder`.
-- **Files:** `{artist} - {title}.json` in that folder (Windows-forbidden characters → `_`). `load_light_cues` returns the raw JSON (or `null`), `save_light_cues` validates and pretty-prints it. Format: `{ version: 1, artist, title, album?, duration?, videoIds?, offset?, sections: [{ start, end, source, beats: [seconds] }] }`; unknown top-level fields are kept by the editor.
+- **Files:** `{artist} - {title}.json` in that folder (Windows-forbidden characters → `_`). `load_light_cues` returns the raw JSON (or `null`), `save_light_cues` validates and pretty-prints it. Format: `{ version: 1, artist, title, album?, duration?, videoIds?, offset?, sections: [{ start, end, source, beats: [seconds] }] }`; unknown top-level fields are kept by the editor. `recorded: [{ t, len }]` holds beats recorded in the editor that are not in a section yet; players ignore it.
 - **Stems:** `light_cues::stem()` runs a full 4-stem `htdemucs` separation (drums/bass/other/vocals) into `app_cache_dir/cue-stems/<cache_key>/`, sharing `vocal_stem`'s job lock and Demucs runner (`run_demucs_with`). For `vocals` an existing lyrics-editor vocal stem is reused.
 - **Stem listing:** `get_cue_stems(filePath)` returns the stems already on disk (`drums`, `bass`, `other`, `vocals` from the cue cache; `vocals`/`instrumental` from the lyrics editor's 2-stem cache) without separating; `separate_cue_stems(filePath)` runs the 4-stem separation and returns the same map.
-- **Beats:** `generate_cue_beats(filePath, source, start, end, sensitivity?)` decodes the section of the chosen stem with `decoder::decode_slice` and runs an energy-rise onset detector (5 ms RMS envelope, rise over 10 ms, peaks over a ±150 ms adaptive mean, minimum gap per source). Sources: `kick` (drums stem low-passed at 150 Hz), `drums`, `bass` (300 Hz low-pass), `vocals`, `other`, `mix` (original file, 150 Hz low-pass).
+- **Beats:** `generate_cue_beats(filePath, source, start, end, sensitivity?)` decodes the section of the chosen stem with `decoder::decode_slice` and runs an energy-rise onset detector (5 ms RMS envelope, rise over 10 ms, peaks over a ±150 ms adaptive mean, minimum gap per source); `refine_onset` then finds the exact start with 6 ms windows (1-3 ms error on synthetic hits). Sources: `kick` (drums stem low-passed at 150 Hz), `drums`, `bass` (300 Hz low-pass), `vocals`, `other`, `mix` (original file, 150 Hz low-pass).
+
+### Light Cue Matching (`cue_align.rs`)
+
+`match_cue_beats(filePath, sections: [{ source, beats, lengths }])` returns per section `{ suggestions: [{ source, score }], source, beats, matched, cuts }`, from the stems on disk (it never separates). Each source's hits are detected in the whole song and cached for the song being edited. A section is first moved as a whole (-100..+60 ms) to fit the hits best, then each beat goes to its hit within 70 ms; beats without one follow the others if at least half matched. `cuts` are the beats where the type changes: where held beats (longer than 0.15 s) turn into tapped ones or back (2+ on each side, unless both sound like the same instrument), then where each side sounds like something the other does not (3+ on each side); without stems only held/tapped counts. A source's score = beats on its hits x how much of its hits between them were marked x its loudness there; long beats count against drums and bass and are lenient with the soft starts of vocals, short ones count 0.65 for bass, and `other` always 0.8. Suggestions need all the stems; alignment only the section type's own (`manual` uses the best suggestion). `cargo test real_songs -- --ignored --nocapture` with `CUE_CHECK` prints the result for real songs.
 
 ### Light Cue Preview (`cue_preview.rs`)
 

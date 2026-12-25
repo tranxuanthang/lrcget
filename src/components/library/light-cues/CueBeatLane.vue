@@ -134,6 +134,16 @@
             <span>{{ isGenerating ? 'Detecting…' : 'Beats' }}</span>
           </button>
           <button
+            class="button text-xs px-2 py-1 rounded flex items-center gap-1"
+            :class="canAlign ? 'button-normal' : 'button-disabled'"
+            :disabled="!canAlign"
+            :title="alignTitle"
+            @click="emit('align')"
+          >
+            <Magnet class="w-3.5 h-3.5" />
+            <span>Align</span>
+          </button>
+          <button
             class="button button-normal text-xs px-2 py-1 rounded flex items-center gap-1"
             title="Add a beat at the playback position (S)"
             @click="emit('add-beat-at-playback')"
@@ -293,6 +303,7 @@ import AutoFix from '~icons/mdi/auto-fix'
 import Waveform from '~icons/mdi/waveform'
 import EyeOff from '~icons/mdi/eye-off-outline'
 import Cancel from '~icons/mdi/cancel'
+import Magnet from '~icons/mdi/magnet'
 import ContentCut from '~icons/mdi/content-cut'
 import SpectrogramPanel from '@/components/library/edit-lyrics-v2/SpectrogramPanel.vue'
 import { useGlobalState } from '@/composables/global-state.js'
@@ -308,6 +319,8 @@ const props = defineProps({
   selectedBeat: { type: Number, default: -1 },
   canGenerate: { type: Boolean, default: false },
   generateTitle: { type: String, default: '' },
+  canAlign: { type: Boolean, default: false },
+  alignTitle: { type: String, default: '' },
   isGenerating: { type: Boolean, default: false },
   tapOffsetMs: { type: Number, default: 60 },
   sensitivity: { type: Number, default: 0.5 },
@@ -318,6 +331,7 @@ const emit = defineEmits([
   'seek',
   'play',
   'generate',
+  'align',
   'clear',
   'add-beat',
   'add-beat-at-playback',

@@ -32,16 +32,27 @@ export const formatCueTime = seconds => {
 }
 
 // A beat is { t, color, len }: len (seconds) is how long the lamps stay at full
-// brightness before fading; null = HyperHDR's default short flash, drawn as
-// DEFAULT_BEAT_LENGTH. Blocks always leave BEAT_GAP before the next beat.
-export const DEFAULT_BEAT_LENGTH = 0.12
+// brightness before fading; null = a short flash, see beatLength. Blocks always
+// leave BEAT_GAP before the next beat.
+export const DEFAULT_BEAT_LENGTH = 0.15
+// between fast beats the lamps need time to go dark, or they don't strobe
+const FLASH_SHARE = 0.65
 export const BEAT_GAP = 0.03
 export const MIN_BEAT_LENGTH = 0.03
+
+// Seconds a beat is lit. HyperHDR only gives a beat without a length an instant
+// that is hard to see, so what is sent and saved is always this.
+export const beatLength = (beats, index) => {
+  const { t, len } = beats[index]
+  if (len) return len
+  const room = index + 1 < beats.length ? beats[index + 1].t - t : Infinity
+  return Math.round(Math.min(DEFAULT_BEAT_LENGTH, room * FLASH_SHARE) * 1000) / 1000
+}
 
 // where a beat's block ends
 export const beatEnd = (beats, index, sectionEnd) => {
   const beat = beats[index]
   const next = index + 1 < beats.length ? beats[index + 1].t - BEAT_GAP : Infinity
-  const end = beat.t + (beat.len ?? DEFAULT_BEAT_LENGTH)
+  const end = beat.t + beatLength(beats, index)
   return Math.max(beat.t, Math.min(end, next, Number.isFinite(sectionEnd) ? sectionEnd : Infinity))
 }

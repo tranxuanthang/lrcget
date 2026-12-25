@@ -73,6 +73,24 @@
         </option>
       </select>
 
+      <button
+        v-if="isMixed"
+        class="shrink-0 px-2 h-5 rounded-full text-xs text-white bg-hoa-1100 opacity-90 hover:opacity-100"
+        title="The beats follow more than one kind of sound: click to split the section by type"
+        @click.stop="emit('accept-suggestion', index)"
+      >
+        Split?
+      </button>
+      <button
+        v-else-if="suggestion"
+        class="shrink-0 px-2 h-5 rounded-full text-xs text-white opacity-90 hover:opacity-100"
+        :class="cueType(suggestion).color"
+        :title="`The beats sound like ${cueType(suggestion).label}: click to use that type`"
+        @click.stop="emit('accept-suggestion', index)"
+      >
+        {{ cueType(suggestion).label }}?
+      </button>
+
       <!-- the section's beats at a glance -->
       <div
         class="relative grow h-3 min-w-0 rounded-sm bg-neutral-200/70 dark:bg-neutral-700/60 overflow-hidden"
@@ -165,6 +183,8 @@ const props = defineProps({
   index: { type: Number, required: true },
   isActive: { type: Boolean, default: false },
   progress: { type: Number, default: 0 }, // seconds
+  isMixed: { type: Boolean, default: false }, // it should be split by type
+  suggestion: { type: String, default: null }, // a type that fits its beats better
 })
 
 const emit = defineEmits([
@@ -175,6 +195,7 @@ const emit = defineEmits([
   'nudge-start',
   'nudge-end',
   'update-type',
+  'accept-suggestion',
   'delete',
 ])
 

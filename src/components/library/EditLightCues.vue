@@ -125,6 +125,29 @@
       </div>
 
       <div class="grow overflow-hidden flex flex-col relative min-h-0">
+        <CueRecorder
+          class="mt-2"
+          :beats="recorded"
+          :held="held"
+          :sections="sections"
+          :plan="recordPlan"
+          :settings="recordSettings"
+          :fallback-type="lastType"
+          :can-match="canMatch"
+          :is-making="isMaking"
+          :duration="track?.duration || 0"
+          :progress="now"
+          :undo-label="undoLabel"
+          @press="startRecording()"
+          @release="stopRecording"
+          @make="makeSections"
+          @undo="undoLast"
+          @remove-last="removeLastRecorded"
+          @clear="clearRecorded"
+          @seek="seekTo"
+          @update:settings="recordSettings = $event"
+        />
+
         <CueBeatLane
           class="mt-2"
           :section="selectedSection"
@@ -138,9 +161,12 @@
           :tap-offset-ms="tapOffsetMs"
           :sensitivity="sensitivity"
           :last-color="lastColor"
+          :can-align="canAlignSelected"
+          :align-title="alignTitle"
           @seek="seekTo"
           @play="playSection(selectedIndex)"
           @generate="generateBeats(selectedIndex)"
+          @align="alignSelected"
           @clear="clearBeats"
           @add-beat="addBeat"
           @add-beat-at-playback="addBeatAtPlayback"
@@ -163,9 +189,13 @@
           >
             <p>No sections yet.</p>
             <p class="text-center max-w-md">
-              Play the song and press <kbd class="font-bold">Space</kbd> where a part should be
-              emphasized, then <kbd class="font-bold">Shift+Space</kbd> where it ends. Choose the
-              beat type, then use the wand.
+              Play the song and hold <kbd class="font-bold">R</kbd> for as long as each light should
+              last, then turn what you recorded into sections with <kbd class="font-bold">M</kbd>.
+            </p>
+            <p class="text-center max-w-md">
+              Or press <kbd class="font-bold">Space</kbd> where a part should be emphasized, then
+              <kbd class="font-bold">Shift+Space</kbd> where it ends. Choose the beat type, then use
+              the wand.
             </p>
             <button
               class="button button-normal text-xs px-3 py-1 rounded-full"
@@ -182,6 +212,8 @@
             :index="index"
             :is-active="index === selectedIndex"
             :progress="now"
+            :suggestion="suggestionFor(section)"
+            :is-mixed="isMixed(section)"
             @select="selectSection"
             @play="playSection"
             @sync-start="syncStart"
@@ -189,10 +221,29 @@
             @nudge-start="nudgeStart"
             @nudge-end="nudgeEnd"
             @update-type="setType"
+            @accept-suggestion="acceptSuggestions([sections[$event]])"
             @delete="deleteSection"
           />
 
-          <div v-if="sections.length" class="flex justify-center pt-2">
+          <div v-if="sections.length" class="flex justify-center gap-2 pt-2">
+            <button
+              v-if="canMatch"
+              class="button button-normal text-xs px-3 py-1 rounded-full"
+              title="Move the beats of all the sections to where the sound really starts (Shift+F)"
+              @click="alignAll"
+            >
+              <Magnet class="mr-1" /> Align all
+            </button>
+            <button
+              v-if="sectionsToFix.length"
+              class="button button-normal text-xs px-3 py-1 rounded-full"
+              title="Split the sections that mix types and use the suggested types, in all the sections"
+              @click="acceptSuggestions(sectionsToFix)"
+            >
+              <AutoFix class="mr-1" /> Accept {{ sectionsToFix.length }} suggestion{{
+                sectionsToFix.length > 1 ? 's' : ''
+              }}
+            </button>
             <button
               class="button button-normal text-xs px-3 py-1 rounded-full"
               @click="addSectionAt(now)"
@@ -214,22 +265,31 @@ import { useToast } from 'vue-toastification'
 import BaseModal from '@/components/common/BaseModal.vue'
 import EditLyricsV2PlayerBar from '@/components/library/edit-lyrics-v2/EditLyricsV2PlayerBar.vue'
 import CueBeatLane from '@/components/library/light-cues/CueBeatLane.vue'
+import CueRecorder from '@/components/library/light-cues/CueRecorder.vue'
 import CueSectionRow from '@/components/library/light-cues/CueSectionRow.vue'
 import {
   BEAT_GAP,
   CUE_TYPES,
-  DEFAULT_BEAT_LENGTH,
   MIN_BEAT_LENGTH,
   STEM_LABELS,
   beatEnd,
+  beatLength,
   cueType,
 } from '@/components/library/light-cues/cueTypes.js'
+import {
+  alignSection,
+  splitAtCuts,
+  suggestedType,
+} from '@/components/library/light-cues/matchedBeats.js'
+import { groupBeats, heldBeat, putBeat } from '@/components/library/light-cues/recordedBeats.js'
 import { usePlayer } from '@/composables/player.js'
 import { useGlobalState } from '@/composables/global-state.js'
 import ContentSave from '~icons/mdi/content-save'
 import FolderMusic from '~icons/mdi/folder-music'
 import CallSplit from '~icons/mdi/call-split'
 import Keyboard from '~icons/mdi/keyboard'
+import AutoFix from '~icons/mdi/auto-fix'
+import Magnet from '~icons/mdi/magnet'
 import Plus from '~icons/mdi/plus'
 import LightbulbOn from '~icons/mdi/lightbulb-on'
 
@@ -237,6 +297,10 @@ const props = defineProps({ track: { type: Object, default: null } })
 const emit = defineEmits(['close'])
 
 const SHORTCUTS = [
+  ['R (hold)', 'Record a beat as long as the key is held (tap: short flash)'],
+  ['Shift+R', 'Remove the beat recorded last'],
+  ['M', 'Make sections from the recorded beats'],
+  ['F / Shift+F', 'Align the beats of the section / of all with the sound'],
   ['Space', "Start a section at playback (or move the open one's start)"],
   ['Shift+Space', 'End the selected section at playback'],
   ['Enter', 'End the selected section and start the next one here'],
@@ -394,7 +458,9 @@ const songTime = () => {
 }
 // key presses land late while playing; when paused the position is exact
 const tapTime = () => {
-  const offset = isThisSource.value && status.value === 'playing' ? tapOffsetMs.value / 1000 : 0
+  const playing = isThisSource.value && status.value === 'playing'
+  // the delay is real time: at half speed it's half as much of the song
+  const offset = playing ? (tapOffsetMs.value / 1000) * (playbackSpeed.value || 1) : 0
   return round(Math.max(0, songTime() - offset))
 }
 
@@ -421,6 +487,7 @@ const togglePlay = () =>
   isThisSource.value && status.value === 'playing' ? pause() : resumeOrPlay()
 // play from a position (play buttons, P/Q/I)
 const playAt = async seconds => {
+  cancelRecording()
   await ensureLoaded()
   if (status.value === 'paused') resume()
   await seek(Math.max(0, seconds))
@@ -429,6 +496,7 @@ const playAt = async seconds => {
 // move the position without changing play/pause (clicks on the timeline,
 // the spectrogram, a beat or the player bar)
 const seekTo = async seconds => {
+  cancelRecording()
   const position = Math.max(0, seconds)
   if (isThisSource.value && status.value !== 'stopped') {
     // the player resumes on seek unless told otherwise
@@ -677,7 +745,7 @@ const moveBeat = (index, time) => {
   if (!section || index < 0 || index >= section.beats.length) return
   const beats = section.beats
   const min = index > 0 ? beatEnd(beats, index - 1, section.end) + BEAT_GAP : section.start
-  const length = beats[index].len ?? DEFAULT_BEAT_LENGTH
+  const length = beatLength(beats, index)
   const limit = index + 1 < beats.length ? beats[index + 1].t - BEAT_GAP : (section.end ?? Infinity)
   const max = Math.max(min, limit - Math.min(length, MIN_BEAT_LENGTH * 2))
   beats[index].t = round(Math.min(max, Math.max(min, time)))
@@ -739,6 +807,382 @@ const clearBeats = () => {
   selectedBeat.value = -1
   touch()
 }
+
+// ---------------------------------------------------------------- recording
+
+// Beats recorded by holding R while the song plays. They wait here, outside
+// any section, until makeSections cuts them into sections.
+const recorded = ref([])
+const held = ref(null) // { start, key } while a beat is being recorded
+let recordOrder = [] // times of the recorded beats, latest recorded last
+
+const recordSettings = ref({ gap: 2, before: 0.5, after: 0.5, type: 'auto', align: true })
+try {
+  Object.assign(recordSettings.value, JSON.parse(localStorage.getItem('lightCues.record') || '{}'))
+} catch {
+  // keep the defaults
+}
+watch(recordSettings, v => localStorage.setItem('lightCues.record', JSON.stringify(v)))
+
+const planSections = cuts =>
+  groupBeats(recorded.value, sections.value, {
+    ...recordSettings.value,
+    duration: props.track?.duration,
+    cuts,
+  })
+
+// Times of the recorded beats where the type changes. Only looked for with the
+// type on Auto: a chosen type is for all of them.
+const typeCuts = ref([])
+const findTypeCuts = async () => {
+  if (recordSettings.value.type !== 'auto') return []
+  const groups = planSections([]).created.filter(group => group.beats.length > 3)
+  if (!groups.length) return []
+  const found = await matchBeats(groups.map(({ beats }) => ({ source: 'manual', beats })))
+  return groups.flatMap(({ beats }, i) => found[i].cuts.map(cut => beats[cut].t))
+}
+const recordPlan = computed(() => planSections(typeCuts.value))
+
+const startRecording = (key = null) => {
+  if (held.value) return
+  if (!isThisSource.value || status.value !== 'playing') {
+    toast.info('Play the song to record beats')
+    return
+  }
+  held.value = { start: tapTime(), key }
+}
+
+const stopRecording = () => {
+  if (!held.value) return
+  const { start } = held.value
+  held.value = null
+  const beat = heldBeat(start, tapTime())
+  recorded.value = putBeat(recorded.value, beat)
+  recordOrder.push(beat.t)
+  touch()
+}
+
+// a seek or a change of audio while the key is held: that beat has no real end
+const cancelRecording = () => {
+  held.value = null
+}
+
+const removeLastRecorded = () => {
+  while (recordOrder.length) {
+    const t = recordOrder.pop()
+    const index = recorded.value.findIndex(b => b.t === t)
+    if (index < 0) continue // replaced by a later one
+    recorded.value.splice(index, 1)
+    touch()
+    return
+  }
+}
+
+const clearRecorded = () => {
+  recorded.value = []
+  recordOrder = []
+  touch()
+}
+
+// what there was before the last big change, while nothing else has changed
+const undo = ref(null) // { label, sections, recorded, order, made }
+const snapshot = () => JSON.stringify(sections.value)
+const undoLabel = computed(() => {
+  if (!undo.value || undo.value.made !== snapshot()) return null
+  return undo.value.recorded && recorded.value.length ? null : undo.value.label
+})
+
+const undoLast = () => {
+  if (!undoLabel.value) return
+  const before = undo.value
+  const selected = selectedSection.value?.id
+  sections.value = JSON.parse(before.sections)
+  if (before.recorded) {
+    recorded.value = before.recorded
+    recordOrder = before.order
+  }
+  undo.value = null
+  selectedIndex.value = sections.value.findIndex(s => s.id === selected)
+  selectedBeat.value = -1
+  touch()
+}
+
+const isMaking = ref(false)
+const makeSections = async () => {
+  stopRecording()
+  if (!recorded.value.length || isMaking.value) return
+  const taken = recorded.value
+  const isTaken = beat => taken.some(b => b.t === beat.t)
+  const { type, align } = recordSettings.value
+  const auto = type === 'auto' && canMatch.value
+
+  isMaking.value = true
+  try {
+    typeCuts.value = await findTypeCuts()
+  } catch (error) {
+    typeCuts.value = []
+    toast.error(`Could not listen to the stems: ${error}`)
+  }
+  // only what was recorded when the button was pressed
+  const later = recorded.value.filter(beat => !isTaken(beat))
+  recorded.value = taken
+  const plan = recordPlan.value
+  const added = plan.created.map(section => ({
+    ...section,
+    id: nextId++,
+    source: auto ? 'manual' : type === 'auto' ? lastType.value : type,
+  }))
+  // sections may change while the stems are being listened to: go by id
+  const extended = plan.extended.map(({ index, ...change }) => ({
+    ...change,
+    id: sections.value[index].id,
+    source: sections.value[index].source,
+  }))
+
+  let found = []
+  try {
+    if (canMatch.value && (auto || align)) {
+      found = [
+        ...(await (auto ? matchNew(added) : matchBeats(added))),
+        ...(await matchBeats(extended)),
+      ]
+    }
+  } catch (error) {
+    toast.error(`Could not listen to the stems: ${error}`)
+  } finally {
+    isMaking.value = false
+  }
+
+  const before = { sections: snapshot(), recorded: taken, order: recordOrder }
+  added.forEach((section, i) => {
+    if (auto) section.source = found[i]?.source ?? 'manual'
+  })
+  for (const { id, end, beats } of extended) {
+    const section = sections.value.find(s => s.id === id)
+    if (section) Object.assign(section, { end, beats })
+  }
+  sections.value.push(...added)
+  sortSections()
+  if (align) {
+    ;[...added, ...extended].forEach(({ id }, i) => applyMatch(id, found[i], isTaken))
+  }
+  // the first one made
+  selectedIndex.value = sections.value.findIndex(s => s.id === (added[0] ?? extended[0]).id)
+  selectedBeat.value = -1
+  recorded.value = [...later, ...recorded.value.filter(beat => !isTaken(beat))]
+  recordOrder = recorded.value.map(b => b.t)
+  undo.value = { ...before, label: 'Undo sections', made: snapshot() }
+  touch()
+}
+
+// ---------------------------------------------------------------- listening to the stems
+
+// Where the beats really are and what they sound like, from the stems
+const canMatch = computed(() => hasFourStems.value && Boolean(stems.value.vocals))
+
+const matchBeats = list =>
+  invoke('match_cue_beats', {
+    filePath: props.track.file_path,
+    sections: list.map(({ source, beats }) => ({
+      source,
+      beats: beats.map(b => b.t),
+      lengths: beats.map(b => b.len ?? null),
+    })),
+  })
+
+// The same for sections without a type yet. Loose beats can look like the wrong
+// sound, so they are listened to again once they are in place.
+const matchNew = async list => {
+  const parts = list.map(({ beats }) => ({ source: 'manual', beats }))
+  const first = await matchBeats(parts)
+  const second = await matchBeats(
+    parts.map(({ source, beats }, i) => ({
+      source,
+      beats: beats.map((beat, j) => ({ ...beat, t: first[i].beats[j] })),
+    }))
+  )
+  return first.map((match, i) =>
+    match.source && suggestedType(match.source, second[i].suggestions) ? second[i] : match
+  )
+}
+
+// Moves the beats of a section to the hits found; returns how many moved
+const applyMatch = (id, match, only) => {
+  const index = sections.value.findIndex(s => s.id === id)
+  const section = sections.value[index]
+  if (!section || !match?.source || match.beats.length !== section.beats.length) return 0
+  const { moved, ...aligned } = alignSection(section, match.beats, {
+    min: sections.value[index - 1]?.end ?? 0,
+    max: sections.value[index + 1]?.start ?? props.track?.duration ?? Infinity,
+    only,
+  })
+  Object.assign(section, aligned)
+  return moved
+}
+
+const isAligning = ref(false)
+const canAlignSection = section =>
+  Boolean(section?.beats.length) &&
+  (section.source === 'mix' ||
+    (section.source === 'manual'
+      ? canMatch.value
+      : Boolean(stems.value[cueType(section.source).stem])))
+const canAlignSelected = computed(() => canAlignSection(selectedSection.value) && !isAligning.value)
+const alignTitle = computed(() => {
+  const section = selectedSection.value
+  if (section && !section.beats.length) return 'No beats to align yet'
+  if (section && !canAlignSection(section)) return 'Needs the stems: use "Generate stems"'
+  return 'Move the beats to where the sound really starts (F; Shift+F for all the sections)'
+})
+
+const alignSections = async list => {
+  const targets = list.filter(canAlignSection)
+  if (!targets.length) {
+    toast.info('Nothing to align: it needs beats and the stems')
+    return
+  }
+  if (isAligning.value) return
+  isAligning.value = true
+  try {
+    const sent = targets.map(({ id, source, beats }) => ({ id, source, beats: [...beats] }))
+    const found = await matchBeats(sent)
+    const before = snapshot()
+    // a section edited meanwhile isn't what was listened to any more
+    const same = ({ id, beats }) => {
+      const current = sections.value.find(s => s.id === id)?.beats
+      return current?.length === beats.length && current.every((b, i) => b.t === beats[i].t)
+    }
+    let moved = 0
+    sent.forEach((section, i) => {
+      if (same(section)) moved += applyMatch(section.id, found[i])
+    })
+    const total = sent.reduce((sum, s) => sum + s.beats.length, 0)
+    const matched = found.reduce((sum, m) => sum + m.matched, 0)
+    if (!moved) {
+      toast.info(matched ? 'The beats were already in place' : 'No sound found near the beats')
+      return
+    }
+    undo.value = { label: 'Undo align', sections: before, recorded: null, made: snapshot() }
+    touch()
+    const names = [...new Set(found.map(m => m.source).filter(Boolean))]
+    toast.success(
+      `${matched} of ${total} beats found in ${names.map(n => cueType(n).label.toLowerCase()).join(', ')}`
+    )
+  } catch (error) {
+    toast.error(`Could not align the beats: ${error}`)
+  } finally {
+    isAligning.value = false
+  }
+}
+const alignSelected = () => selectedSection.value && alignSections([selectedSection.value])
+const alignAll = () => alignSections(sections.value)
+
+// suggested types, by section id, looked up again a moment after every change
+const matches = ref({})
+let suggestTimer = null
+let suggestRequest = 0
+const suggest = async () => {
+  const request = ++suggestRequest
+  // without stems there are still the changes from held to tapped beats
+  const list = sections.value.filter(s => s.beats.length)
+  try {
+    const found = list.length ? await matchBeats(list) : []
+    if (request !== suggestRequest) return
+    matches.value = Object.fromEntries(list.map((s, i) => [s.id, found[i]]))
+  } catch (error) {
+    console.error(error)
+  }
+}
+watch(
+  [sections, canMatch],
+  () => {
+    clearTimeout(suggestTimer)
+    suggestTimer = setTimeout(suggest, 400)
+  },
+  { deep: true }
+)
+
+const suggestionFor = section =>
+  suggestedType(section.source, matches.value[section.id]?.suggestions)
+// the cuts are indices: they only hold for the beats that were listened to
+const isMixed = section =>
+  Boolean(matches.value[section.id]?.cuts.length) &&
+  Number.isFinite(section.end) &&
+  matches.value[section.id].beats.length === section.beats.length
+const sectionsToFix = computed(() =>
+  sections.value.filter(section => isMixed(section) || suggestionFor(section))
+)
+
+// Splits the sections that mix types, gives each its suggested type, and
+// aligns the parts of the split ones, that had the wrong sound to follow
+const isAccepting = ref(false)
+const acceptSuggestions = async list => {
+  if (isAccepting.value) return
+  isAccepting.value = true
+  try {
+    const mixed = list.filter(isMixed)
+    const types = list.filter(s => !isMixed(s)).map(s => ({ id: s.id, type: suggestionFor(s) }))
+    const sent = snapshot()
+    const splits = mixed.map(section =>
+      splitAtCuts(section, matches.value[section.id].cuts, recordSettings.value).map(part => ({
+        ...part,
+        id: nextId++,
+        source: 'manual',
+      }))
+    )
+    const parts = splits.flat()
+    const found = parts.length ? await matchNew(parts) : []
+    if (snapshot() !== sent) return // edited meanwhile: the suggestions are being renewed
+
+    const selected = selectedSection.value?.id
+    for (const { id, type } of types) {
+      const section = sections.value.find(s => s.id === id)
+      if (section && type) section.source = type
+    }
+    mixed.forEach((section, i) => {
+      // the first part takes the place of the section
+      splits[i][0].id = section.id
+      const index = sections.value.findIndex(s => s.id === section.id)
+      sections.value.splice(index, 1, ...splits[i])
+    })
+    parts.forEach((part, i) => {
+      const section = sections.value.find(s => s.id === part.id)
+      // without stems there is nothing better than the type it had
+      const original = JSON.parse(sent).find(s => s.id === part.id)?.source
+      section.source = found[i].source ?? original ?? 'manual'
+      if (recordSettings.value.align) applyMatch(part.id, found[i])
+    })
+    selectedIndex.value = sections.value.findIndex(s => s.id === selected)
+    selectedBeat.value = -1
+    undo.value = { label: 'Undo suggestions', sections: sent, recorded: null, made: snapshot() }
+    touch()
+  } catch (error) {
+    toast.error(`Could not apply the suggestions: ${error}`)
+  } finally {
+    isAccepting.value = false
+  }
+}
+
+// the strip shows the sections as they would be made
+let cutsTimer = null
+watch([recorded, recordSettings, sections, canMatch], () => {
+  clearTimeout(cutsTimer)
+  cutsTimer = setTimeout(async () => {
+    const beats = recorded.value
+    try {
+      const cuts = await findTypeCuts()
+      if (beats === recorded.value) typeCuts.value = cuts
+    } catch (error) {
+      console.error(error)
+    }
+  }, 300)
+})
+
+// pausing ends the beat being held
+watch([status, audioStem], ([nextStatus], [, previousStem]) => {
+  if (audioStem.value !== previousStem) cancelRecording()
+  else if (nextStatus !== 'playing') stopRecording()
+})
 
 // ---------------------------------------------------------------- keyboard
 
@@ -815,6 +1259,19 @@ const onKeyDown = event => {
     case 's':
       if (!event.repeat) addBeatAtPlayback()
       break
+    case 'r':
+      if (event.repeat) break
+      if (shift) removeLastRecorded()
+      else startRecording(event.code)
+      break
+    case 'f':
+      if (event.repeat) break
+      if (shift) alignAll()
+      else alignSelected()
+      break
+    case 'm':
+      if (!event.repeat) makeSections()
+      break
     case 'a':
       if (beats.length) selectedBeat.value = Math.max(0, selectedBeat.value - 1)
       break
@@ -848,6 +1305,10 @@ const onKeyDown = event => {
   event.preventDefault()
 }
 
+const onKeyUp = event => {
+  if (held.value?.key && event.code === held.value.key) stopRecording()
+}
+
 // ---------------------------------------------------------------- live preview on HyperHDR
 
 const previewEnabled = ref(localStorage.getItem('lightCues.preview') === 'true')
@@ -874,7 +1335,7 @@ const previewSections = () =>
         end: s.end,
         beats: beats.map(b => b.t),
         colors: beats.some(b => b.color) ? beats.map(b => b.color ?? null) : null,
-        lengths: beats.some(b => b.len) ? beats.map(b => b.len ?? null) : null,
+        lengths: beats.map((_, i) => beatLength(beats, i)),
       }
     })
 
@@ -919,6 +1380,9 @@ const load = async () => {
   folder.value = await invoke('get_light_cues_folder')
   sections.value = []
   extra.value = {}
+  recorded.value = []
+  recordOrder = []
+  undo.value = null
   selectedIndex.value = -1
   if (!folder.value || !props.track) return
 
@@ -928,8 +1392,10 @@ const load = async () => {
       title: props.track.title,
     })
     if (!text) return
-    const { sections: loaded, ...rest } = JSON.parse(text)
+    const { sections: loaded, recorded: pending, ...rest } = JSON.parse(text)
     extra.value = rest
+    recorded.value = (pending ?? []).map(({ t, len }) => ({ t, color: null, len: len ?? null }))
+    recordOrder = recorded.value.map(b => b.t)
     sections.value = (loaded ?? []).map(section => ({
       id: nextId++,
       start: section.start,
@@ -959,7 +1425,7 @@ const chooseFolder = async () => {
   })
   if (!chosen) return
   await invoke('set_light_cues_folder', { folder: chosen })
-  if (dirty.value || sections.value.length) {
+  if (dirty.value || sections.value.length || recorded.value.length) {
     folder.value = chosen // keep what's being edited
   } else {
     await load()
@@ -980,6 +1446,8 @@ const save = async () => {
     title: props.track.title,
     album: props.track.album_name || undefined,
     duration: props.track.duration,
+    // not in a section yet: only this editor reads them
+    recorded: recorded.value.length ? recorded.value.map(({ t, len }) => ({ t, len })) : undefined,
     sections: sections.value
       .filter(s => Number.isFinite(s.end) && s.end > s.start)
       .map(s => {
@@ -991,7 +1459,7 @@ const save = async () => {
           beats: beats.map(b => round(b.t)),
         }
         if (beats.some(b => b.color)) out.colors = beats.map(b => b.color ?? null)
-        if (beats.some(b => b.len)) out.lengths = beats.map(b => (b.len ? round(b.len) : null))
+        out.lengths = beats.map((_, i) => round(beatLength(beats, i)))
         return out
       }),
   }
@@ -1022,6 +1490,8 @@ const requestClose = async () => {
 onMounted(async () => {
   disableHotkey()
   document.addEventListener('keydown', onKeyDown)
+  document.addEventListener('keyup', onKeyUp)
+  window.addEventListener('blur', stopRecording)
   frame = requestAnimationFrame(animate)
   await Promise.all([load(), refreshStems()])
   if (previewEnabled.value) pushPreview(true)
@@ -1030,10 +1500,14 @@ onMounted(async () => {
 
 onUnmounted(() => {
   clearTimeout(previewTimer)
+  clearTimeout(suggestTimer)
+  clearTimeout(cutsTimer)
   clearInterval(statusTimer)
   pushPreview(false)
   enableHotkey()
   document.removeEventListener('keydown', onKeyDown)
+  document.removeEventListener('keyup', onKeyUp)
+  window.removeEventListener('blur', stopRecording)
   if (frame) cancelAnimationFrame(frame)
 })
 </script>
