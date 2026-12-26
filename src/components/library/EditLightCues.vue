@@ -277,6 +277,7 @@ import {
   beatEnd,
   beatLength,
   cueType,
+  isBlackout,
 } from '@/components/library/light-cues/cueTypes.js'
 import {
   alignSection,
@@ -682,8 +683,20 @@ const edgeDragEnd = edge => {
 const setType = (index, type) => {
   const section = sections.value[index]
   if (!section || !CUE_TYPES[type]) return
+  // a blackout has no beats; they come back if the type is changed again
+  if (type === 'blackout') {
+    if (section.beats.length) section.hiddenBeats = section.beats
+    section.beats = []
+    selectSection(index)
+    selectedBeat.value = -1
+  } else if (section.hiddenBeats) {
+    section.beats = section.hiddenBeats
+    delete section.hiddenBeats
+    keepBeatsInside(section)
+  }
   section.source = type
-  lastType.value = type
+  // the next section is hardly ever another blackout
+  if (!isBlackout(section)) lastType.value = type
   showType(index)
   touch()
 }
@@ -756,6 +769,7 @@ const generateTitle = computed(() => {
   const section = selectedSection.value
   if (!section) return ''
   const type = cueType(section.source)
+  if (isBlackout(section)) return 'A blackout has no beats: the lamps are off'
   if (type.stem === undefined)
     return 'Undefined sections have no wand: choose a type, or add beats with S or double-click'
   if (!Number.isFinite(section.end)) return 'Set the section end first'
@@ -794,6 +808,10 @@ const generateBeats = async index => {
 }
 
 const insertBeat = (section, time) => {
+  if (isBlackout(section)) {
+    toast.info('A blackout has no beats: the lamps are off for the whole section')
+    return -1
+  }
   const t = round(time)
   if (t < section.start || (Number.isFinite(section.end) && t >= section.end)) return -1
   if (section.beats.some(b => Math.abs(b.t - t) < 0.02)) return -1
@@ -1056,6 +1074,9 @@ const makeSections = async () => {
   if (align) {
     ;[...added, ...extended].forEach(({ id }, i) => applyMatch(id, found[i], isTaken))
   }
+  sections.value.filter(isBlackout).forEach(section => {
+    section.beats = []
+  })
   // the first one made
   selectedIndex.value = sections.value.findIndex(s => s.id === (added[0] ?? extended[0]).id)
   selectedBeat.value = -1
@@ -1120,6 +1141,7 @@ const canAlignSection = section =>
 const canAlignSelected = computed(() => canAlignSection(selectedSection.value) && !isAligning.value)
 const alignTitle = computed(() => {
   const section = selectedSection.value
+  if (isBlackout(section)) return 'A blackout has no beats to align'
   if (section && !section.beats.length) return 'No beats to align yet'
   if (section && !canAlignSection(section)) return 'Needs the stems: use "Generate stems"'
   return 'Move the beats to where the sound really starts (F; Shift+F for all the sections)'
@@ -1451,6 +1473,7 @@ const previewSections = () =>
         beats: beats.map(b => b.t),
         colors: beats.some(b => b.color) ? beats.map(b => b.color ?? null) : null,
         lengths: beats.map((_, i) => beatLength(beats, i)),
+        blackout: isBlackout(s),
       }
     })
 
@@ -1517,7 +1540,7 @@ const load = async () => {
       end: section.end,
       source: CUE_TYPES[section.source] ? section.source : 'manual',
       // beats are numbers; colors (optional) is a list of the same length
-      beats: (section.beats ?? [])
+      beats: (isBlackout(section) ? [] : (section.beats ?? []))
         .map((t, i) => ({
           t,
           color: section.colors?.[i] ?? null,

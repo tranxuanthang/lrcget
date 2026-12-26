@@ -74,7 +74,8 @@
     >
       <template v-for="section in finished" :key="section.id">
         <div
-          class="absolute inset-y-0 bg-neutral-500/20 border-x border-neutral-400/60"
+          class="absolute inset-y-0 border-x border-neutral-400/60"
+          :class="isBlackout(section) ? 'bg-black/80' : 'bg-neutral-500/20'"
           :style="span(section.start, section.end)"
         />
         <div
@@ -208,7 +209,7 @@ import Close from '~icons/mdi/close'
 import Record from '~icons/mdi/record'
 import Undo from '~icons/mdi/undo'
 import CueWave from './CueWave.vue'
-import { CUE_TYPES, CUE_TYPE_KEYS, beatEnd, cueType } from './cueTypes.js'
+import { CUE_TYPES, CUE_TYPE_KEYS, beatEnd, cueType, isBlackout } from './cueTypes.js'
 import { drawWave } from './cueWave.js'
 import { recordedEnd } from './recordedBeats.js'
 

@@ -14,7 +14,7 @@ const round = t => Math.round(t * 1000) / 1000
 // The type to suggest for a section of type `source`, or null
 export const suggestedType = (source, suggestions) => {
   const best = suggestions?.[0]
-  if (!best || best.source === source) return null
+  if (!best || best.source === source || source === 'blackout') return null
   if (source === 'manual') return best.source
   const own = suggestions.find(s => s.source === source)?.score ?? 0
   const worse = isDrums(source) && isDrums(best.source) ? WORSE_DRUMS : WORSE

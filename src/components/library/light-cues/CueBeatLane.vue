@@ -19,8 +19,10 @@
     </div>
 
     <template v-else>
-      <div class="flex items-center justify-between mb-2 shrink-0 gap-2">
-        <div class="flex items-center gap-3 text-xs text-neutral-600 dark:text-neutral-400 min-w-0">
+      <div class="flex flex-wrap items-center justify-between mb-2 shrink-0 gap-x-3 gap-y-1.5">
+        <div
+          class="flex items-center gap-3 text-xs text-neutral-600 dark:text-neutral-400 whitespace-nowrap"
+        >
           <span
             class="font-mono bg-neutral-200 dark:bg-neutral-700 text-neutral-800 dark:text-neutral-200 px-2 py-0.5 rounded"
           >
@@ -30,7 +32,7 @@
             <span class="inline-block w-2 h-2 rounded-full" :class="type.color" />
             {{ type.label }}
           </span>
-          <span>{{ section.beats.length }} beats</span>
+          <span v-if="!isBlackout(section)">{{ section.beats.length }} beats</span>
 
           <!-- color of the selected beat (for songs that sing about colors) -->
           <span
@@ -71,10 +73,14 @@
               All
             </button>
           </span>
-          <span v-else class="italic">Select a beat to color it</span>
+          <span v-else class="italic">{{
+            isBlackout(section)
+              ? 'The lamps are off for the whole section'
+              : 'Select a beat to color it'
+          }}</span>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-2 shrink-0 ml-auto">
           <label
             class="flex items-center gap-1 text-xs text-neutral-600 dark:text-neutral-400"
             title="Your key presses land this late; added beats are moved earlier by this much"
@@ -216,6 +222,18 @@
             :style="{ left: `${toPercent(section.end)}%`, right: 0 }"
           />
 
+          <div
+            v-if="isBlackout(section)"
+            class="absolute top-1 bottom-1 pointer-events-none flex items-center justify-center text-xs text-neutral-300 overflow-hidden"
+            :class="type.color"
+            :style="{
+              left: `${toPercent(section.start)}%`,
+              width: `${toPercent(section.end) - toPercent(section.start)}%`,
+            }"
+          >
+            Lamps off
+          </div>
+
           <!-- beats: one block per beat (its flash), with gaps between them.
                Only the middle of a block grabs the beat; clicks near its edges
                go through to the timeline (seek / place the cursor). -->
@@ -313,7 +331,7 @@ import Magnet from '~icons/mdi/magnet'
 import ContentCut from '~icons/mdi/content-cut'
 import SpectrogramPanel from '@/components/library/edit-lyrics-v2/SpectrogramPanel.vue'
 import { useGlobalState } from '@/composables/global-state.js'
-import { beatEnd, cueType, formatCueTime } from './cueTypes.js'
+import { beatEnd, cueType, formatCueTime, isBlackout } from './cueTypes.js'
 
 const CONTEXT = 0.5 // seconds shown around the section
 

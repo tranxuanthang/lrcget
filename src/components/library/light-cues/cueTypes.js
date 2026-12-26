@@ -17,11 +17,22 @@ export const CUE_TYPES = {
     color: 'bg-neutral-500',
     hz: [50, 8000],
   },
+  // no sound and no beats: the lamps are off from its start to its end
+  blackout: {
+    label: 'Blackout',
+    title: 'Blackout: the lamps are off for the whole section',
+    icon: '⬛',
+    iconClass: 'rounded-sm ring-1 ring-neutral-400', // black on the dark theme
+    stem: undefined,
+    color: 'bg-black ring-1 ring-inset ring-neutral-400',
+    hz: [50, 8000],
+  },
 }
 
 export const CUE_TYPE_KEYS = Object.keys(CUE_TYPES)
 
 export const cueType = key => CUE_TYPES[key] ?? CUE_TYPES.manual
+export const isBlackout = section => section?.source === 'blackout'
 
 // Stems that can be heard (CueStemButtons.vue), in this order
 export const STEM_ICONS = {

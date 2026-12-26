@@ -31,6 +31,9 @@ pub struct PreviewSection {
     pub colors: Option<Vec<Option<String>>>,
     #[serde(default)]
     pub lengths: Option<Vec<Option<f64>>>,
+    /// no light at all
+    #[serde(default)]
+    pub blackout: bool,
 }
 
 #[derive(Default)]
@@ -164,6 +167,9 @@ impl Preview {
             }
             if let Some(lengths) = &section.lengths {
                 message["lengths"] = json!(lengths);
+            }
+            if section.blackout {
+                message["blackout"] = json!(true);
             }
             self.send(message);
             self.windows += 1;

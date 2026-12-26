@@ -94,7 +94,8 @@
       >
         <div
           v-if="hasEnd"
-          class="absolute inset-y-0 left-0 rounded-sm bg-neutral-300 dark:bg-neutral-700"
+          class="absolute inset-y-0 left-0 rounded-sm"
+          :class="isBlackout(section) ? type.color : 'bg-neutral-300 dark:bg-neutral-700'"
           :style="{ width: `${percent(section.end)}%` }"
         />
         <div
@@ -110,9 +111,9 @@
           :style="{ left: `${percent(progress)}%` }"
         />
       </div>
-      <span class="shrink-0 text-xs tabular-nums w-14 text-right"
-        >{{ section.beats.length }} beats</span
-      >
+      <span class="shrink-0 text-xs tabular-nums w-14 text-right">
+        {{ isBlackout(section) ? 'dark' : `${section.beats.length} beats` }}
+      </span>
     </div>
 
     <div class="flex-none flex gap-3">
@@ -179,7 +180,7 @@ import Rewind from '~icons/mdi/rewind'
 import Forward from '~icons/mdi/fast-forward'
 import Trash from '~icons/mdi/trash-can'
 import CueTypeButtons from './CueTypeButtons.vue'
-import { beatEnd, cueType, formatCueTime } from './cueTypes.js'
+import { beatEnd, cueType, formatCueTime, isBlackout } from './cueTypes.js'
 
 const props = defineProps({
   section: { type: Object, required: true },

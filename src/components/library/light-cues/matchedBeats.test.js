@@ -24,6 +24,10 @@ describe('suggestedType', () => {
     // a kick is one of the drums
     expect(suggestedType('kick', list)).toBe(null)
   })
+
+  it('never replaces a blackout', () => {
+    expect(suggestedType('blackout', scores([['drums', 0.9]]))).toBe(null)
+  })
 })
 
 describe('splitAtCuts', () => {

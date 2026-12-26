@@ -14,7 +14,7 @@
       :aria-pressed="key === modelValue"
       @click.stop="emit('update:modelValue', key)"
     >
-      {{ CUE_TYPES[key].icon }}
+      <span :class="CUE_TYPES[key].iconClass">{{ CUE_TYPES[key].icon }}</span>
     </button>
   </div>
 </template>
