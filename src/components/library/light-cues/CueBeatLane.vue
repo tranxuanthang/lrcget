@@ -54,12 +54,16 @@
             >
               <Cancel v-if="!preset.value" class="w-full h-full text-neutral-500" />
             </button>
+            <!-- applied at once, not when the picker closes: by then a redraw may have
+                 put the old color back, and the color it opens with counts too -->
             <input
               type="color"
               class="w-5 h-5 p-0 border-0 bg-transparent cursor-pointer"
               :value="selectedBeatObject.color || lastColor"
               title="Any color"
-              @change="emit('set-beat-color', $event.target.value)"
+              @click="selectedBeatObject.color || emit('set-beat-color', $event.target.value)"
+              @input="emit('set-beat-color', $event.target.value)"
+              @change="$event.target.blur()"
             />
             <button
               class="button button-normal text-[10px] px-1.5 py-0.5 rounded"
@@ -380,9 +384,9 @@ const COLOR_PRESETS = [
   { label: 'No color (follow the music)', value: null },
   { label: 'Yellow', value: '#ffd400' },
   { label: 'Orange / fire', value: '#ff6a00' },
-  { label: 'Red', value: '#ff1a1a' },
-  { label: 'Green', value: '#00e05a' },
-  { label: 'Blue', value: '#1a5cff' },
+  { label: 'Red', value: '#ff0000' },
+  { label: 'Green', value: '#00ff00' },
+  { label: 'Blue', value: '#0000ff' },
   { label: 'Purple', value: '#a020ff' },
   { label: 'White', value: '#ffffff' },
 ]
