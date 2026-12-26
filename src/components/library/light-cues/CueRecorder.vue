@@ -121,7 +121,7 @@
           <CallSplit class="mr-1" /> {{ makeLabel }}
         </button>
         <label
-          v-for="field in FIELDS"
+          v-for="field in fields"
           :key="field.key"
           class="flex items-center gap-1"
           :title="field.title"
@@ -168,9 +168,16 @@
             type="checkbox"
             :checked="canMatch && settings.align"
             :disabled="!canMatch"
-            @change="setAlign"
+            @change="setFlag('align', $event)"
           />
           Align
+        </label>
+        <label
+          class="flex items-center gap-1"
+          title="Make each section only as long as its beats, 0.1 s around them. Off: choose how long before and after"
+        >
+          <input type="checkbox" :checked="settings.fit" @change="setFlag('fit', $event)" />
+          Fit
         </label>
       </template>
       <div class="grow" />
@@ -243,7 +250,7 @@ const props = defineProps({
   held: { type: Object, default: null }, // { start } while a beat is being recorded
   sections: { type: Array, required: true },
   plan: { type: Object, required: true }, // what groupBeats would do now
-  settings: { type: Object, required: true }, // { gap, before, after } seconds, type, align
+  settings: { type: Object, required: true }, // { gap, before, after } seconds, type, align, fit
   canMatch: { type: Boolean, default: false }, // the stems are there
   isMaking: { type: Boolean, default: false },
   duration: { type: Number, default: 0 },
@@ -280,6 +287,8 @@ onMounted(() => {
 onUnmounted(() => observer?.disconnect())
 
 const type = computed(() => props.settings.type)
+// fitted sections have no margins to choose
+const fields = computed(() => FIELDS.filter(({ key }) => key === 'gap' || !props.settings.fit))
 const color = computed(() => cueType(type.value).color)
 const groups = computed(() => props.plan.created)
 const finished = computed(() => props.sections.filter(s => Number.isFinite(s.end)))
@@ -334,8 +343,8 @@ const pickType = event => {
   event.target.blur()
 }
 
-const setAlign = event => {
-  emit('update:settings', { ...props.settings, align: event.target.checked })
+const setFlag = (key, event) => {
+  emit('update:settings', { ...props.settings, [key]: event.target.checked })
   event.target.blur()
 }
 </script>

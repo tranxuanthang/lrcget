@@ -129,7 +129,7 @@
           :beats="recorded"
           :held="held"
           :sections="sections"
-          :plan="recordPlan"
+          :plan="shownPlan"
           :settings="recordSettings"
           :can-match="canMatch"
           :is-making="isMaking"
@@ -959,7 +959,14 @@ const recorded = ref([])
 const held = ref(null) // { start, key } while a beat is being recorded
 let recordOrder = [] // times of the recorded beats, latest recorded last
 
-const recordSettings = ref({ gap: 2, before: 0.5, after: 0.5, type: 'auto', align: true })
+const recordSettings = ref({
+  gap: 2,
+  before: 0.5,
+  after: 0.5,
+  type: 'auto',
+  align: true,
+  fit: true,
+})
 try {
   Object.assign(recordSettings.value, JSON.parse(localStorage.getItem('lightCues.record') || '{}'))
 } catch {
@@ -967,9 +974,14 @@ try {
 }
 watch(recordSettings, v => localStorage.setItem('lightCues.record', JSON.stringify(v)))
 
+// Fitted sections get some room first: aligning may move their beats
+const ROOM = { before: 0.5, after: 0.5 }
+const margins = computed(() => (recordSettings.value.fit ? ROOM : recordSettings.value))
+
 const planSections = cuts =>
   groupBeats(recorded.value, sections.value, {
     ...recordSettings.value,
+    ...margins.value,
     duration: props.track?.duration,
     cuts,
   })
@@ -985,6 +997,12 @@ const findTypeCuts = async () => {
   return groups.flatMap(({ beats }, i) => found[i].cuts.map(cut => beats[cut].t))
 }
 const recordPlan = computed(() => planSections(typeCuts.value))
+// the sections as they would be made, for the recorder to show
+const shownPlan = computed(() => {
+  const plan = recordPlan.value
+  if (!recordSettings.value.fit) return plan
+  return { ...plan, created: plan.created.map(s => ({ ...s, ...fitSection(s) })) }
+})
 
 const startRecording = (key = null) => {
   if (held.value) return
@@ -1050,13 +1068,20 @@ const undoLast = () => {
   touch()
 }
 
+// Fits sections that were just made, once their beats are in place
+const fitNew = made =>
+  made.forEach(({ id }) => {
+    const section = sections.value.find(s => s.id === id)
+    if (section) Object.assign(section, fitSection(section))
+  })
+
 const isMaking = ref(false)
 const makeSections = async () => {
   stopRecording()
   if (!recorded.value.length || isMaking.value) return
   const taken = recorded.value
   const isTaken = beat => taken.some(b => b.t === beat.t)
-  const { type, align } = recordSettings.value
+  const { type, align, fit } = recordSettings.value
   const auto = type === 'auto' && canMatch.value
 
   isMaking.value = true
@@ -1110,6 +1135,7 @@ const makeSections = async () => {
   if (align) {
     ;[...added, ...extended].forEach(({ id }, i) => applyMatch(id, found[i], isTaken))
   }
+  if (fit) fitNew(added)
   sections.value.filter(isBlackout).forEach(section => {
     section.beats = []
   })
@@ -1288,7 +1314,7 @@ const acceptSuggestions = async (list, { relisten = false } = {}) => {
     const whole = list.filter(s => !isMixed(s))
     const sent = snapshot()
     const splits = mixed.map(section =>
-      splitAtCuts(section, matches.value[section.id].cuts, recordSettings.value).map(part => ({
+      splitAtCuts(section, matches.value[section.id].cuts, margins.value).map(part => ({
         ...part,
         id: nextId++,
         source: 'manual',
@@ -1318,6 +1344,7 @@ const acceptSuggestions = async (list, { relisten = false } = {}) => {
       section.source = found[i].source ?? original ?? 'manual'
       if (recordSettings.value.align) applyMatch(part.id, found[i])
     })
+    if (recordSettings.value.fit) fitNew(parts)
     selectedIndex.value = sections.value.findIndex(s => s.id === selected)
     selectedBeat.value = -1
     undo.value = { label: 'Undo suggestions', sections: sent, recorded: null, made: snapshot() }
