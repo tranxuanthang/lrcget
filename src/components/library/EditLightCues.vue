@@ -215,6 +215,9 @@
             :scale="longestSection"
             :suggestion="suggestionFor(section)"
             :is-mixed="isMixed(section)"
+            :can-align="canAlignSection(section) && !isAligning"
+            :is-aligned="isAligned(section)"
+            :align-title="alignTitleFor(section)"
             @select="selectSection"
             @play="playSection"
             @sync-start="syncStart"
@@ -223,6 +226,7 @@
             @nudge-end="nudgeEnd"
             @update-type="setType"
             @accept-suggestion="acceptSuggestion($event)"
+            @align="alignSections([sections[$event]])"
             @delete="deleteSection"
           />
 
@@ -281,6 +285,7 @@ import {
 } from '@/components/library/light-cues/cueTypes.js'
 import {
   alignSection,
+  alignmentKey,
   splitAtCuts,
   suggestedType,
 } from '@/components/library/light-cues/matchedBeats.js'
@@ -1117,6 +1122,12 @@ const matchNew = async list => {
   )
 }
 
+// The sections that were aligned, by id, as Align left them: a beat moved, added or
+// removed later, or another type, and they no longer are
+const alignedKeys = ref({})
+const isAligned = section =>
+  Boolean(section.beats.length) && alignedKeys.value[section.id] === alignmentKey(section)
+
 // Moves the beats of a section to the hits found; returns how many moved
 const applyMatch = (id, match, only) => {
   const index = sections.value.findIndex(s => s.id === id)
@@ -1127,7 +1138,12 @@ const applyMatch = (id, match, only) => {
     max: sections.value[index + 1]?.start ?? props.track?.duration ?? Infinity,
     only,
   })
+  const isWhole = !only || section.beats.every(only)
   Object.assign(section, aligned)
+  if (match.matched && isWhole && !isAligned(section)) {
+    alignedKeys.value[id] = alignmentKey(section)
+    touch() // it is saved, too
+  }
   return moved
 }
 
@@ -1139,13 +1155,13 @@ const canAlignSection = section =>
       ? canMatch.value
       : Boolean(stems.value[cueType(section.source).stem])))
 const canAlignSelected = computed(() => canAlignSection(selectedSection.value) && !isAligning.value)
-const alignTitle = computed(() => {
-  const section = selectedSection.value
+const alignTitleFor = section => {
   if (isBlackout(section)) return 'A blackout has no beats to align'
   if (section && !section.beats.length) return 'No beats to align yet'
   if (section && !canAlignSection(section)) return 'Needs the stems: use "Generate stems"'
   return 'Move the beats to where the sound really starts (F; Shift+F for all the sections)'
-})
+}
+const alignTitle = computed(() => alignTitleFor(selectedSection.value))
 
 const alignSections = async list => {
   const targets = list.filter(canAlignSection)
@@ -1548,6 +1564,9 @@ const load = async () => {
         }))
         .sort((a, b) => a.t - b.t),
     }))
+    alignedKeys.value = Object.fromEntries(
+      sections.value.filter((_, i) => loaded[i].aligned).map(s => [s.id, alignmentKey(s)])
+    )
     sortSections()
     selectedIndex.value = sections.value.length ? 0 : -1
   } catch (error) {
@@ -1598,6 +1617,7 @@ const save = async () => {
         }
         if (beats.some(b => b.color)) out.colors = beats.map(b => b.color ?? null)
         out.lengths = beats.map((_, i) => round(beatLength(beats, i)))
+        if (isAligned(s)) out.aligned = true // only this editor reads it
         return out
       }),
   }

@@ -112,8 +112,28 @@
         />
       </div>
       <span class="shrink-0 text-xs tabular-nums w-14 text-right">
-        {{ isBlackout(section) ? 'dark' : `${section.beats.length} beats` }}
+        {{
+          isBlackout(section)
+            ? 'dark'
+            : `${section.beats.length} beat${section.beats.length === 1 ? '' : 's'}`
+        }}
       </span>
+      <button
+        class="shrink-0 h-6 w-6 rounded-full text-sm flex items-center justify-center transition"
+        :class="[
+          isAligned
+            ? 'button-primary'
+            : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-500 dark:text-neutral-400',
+          canAlign ? 'hover:brightness-125' : 'cursor-not-allowed',
+          { 'opacity-30': !canAlign && !isAligned, invisible: isBlackout(section) },
+        ]"
+        :disabled="!canAlign"
+        :aria-pressed="isAligned"
+        :title="isAligned ? 'Aligned. Click to align the beats again' : alignTitle"
+        @click.stop="emit('align', index)"
+      >
+        <Magnet />
+      </button>
     </div>
 
     <div class="flex-none flex gap-3">
@@ -178,6 +198,7 @@ import Play from '~icons/mdi/play'
 import Equal from '~icons/mdi/equal'
 import Rewind from '~icons/mdi/rewind'
 import Forward from '~icons/mdi/fast-forward'
+import Magnet from '~icons/mdi/magnet'
 import Trash from '~icons/mdi/trash-can'
 import CueTypeButtons from './CueTypeButtons.vue'
 import { beatEnd, cueType, formatCueTime, isBlackout } from './cueTypes.js'
@@ -189,6 +210,9 @@ const props = defineProps({
   progress: { type: Number, default: 0 }, // seconds
   scale: { type: Number, required: true }, // seconds that fit in the strip of beats
   isMixed: { type: Boolean, default: false }, // it should be split by type
+  canAlign: { type: Boolean, default: false },
+  isAligned: { type: Boolean, default: false }, // its beats are where Align left them
+  alignTitle: { type: String, default: '' },
   suggestion: { type: String, default: null }, // a type that fits its beats better
 })
 
@@ -201,6 +225,7 @@ const emit = defineEmits([
   'nudge-end',
   'update-type',
   'accept-suggestion',
+  'align',
   'delete',
 ])
 

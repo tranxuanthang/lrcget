@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { alignSection, splitAtCuts, suggestedType } from './matchedBeats.js'
+import { alignSection, alignmentKey, splitAtCuts, suggestedType } from './matchedBeats.js'
 
 const scores = entries => entries.map(([source, score]) => ({ source, score }))
 
@@ -27,6 +27,25 @@ describe('suggestedType', () => {
 
   it('never replaces a blackout', () => {
     expect(suggestedType('blackout', scores([['drums', 0.9]]))).toBe(null)
+  })
+})
+
+describe('alignmentKey', () => {
+  it('changes with the type and the times, not with lengths or colors', () => {
+    const section = { source: 'kick', beats: [{ t: 1 }, { t: 2 }] }
+    const key = alignmentKey(section)
+    expect(
+      alignmentKey({
+        ...section,
+        beats: [
+          { t: 1, len: 0.4 },
+          { t: 2, color: '#ff0000' },
+        ],
+      })
+    ).toBe(key)
+    expect(alignmentKey({ ...section, source: 'bass' })).not.toBe(key)
+    expect(alignmentKey({ ...section, beats: [{ t: 1 }, { t: 2.01 }] })).not.toBe(key)
+    expect(alignmentKey({ ...section, beats: [{ t: 1 }] })).not.toBe(key)
   })
 })
 

@@ -37,6 +37,11 @@ export const splitAtCuts = (section, cuts, margins) => {
   return parts
 }
 
+// What an alignment depends on: with another type or other beats, the section
+// has to be aligned again
+export const alignmentKey = ({ source, beats }) =>
+  [source, ...beats.map(b => round(b.t).toFixed(3))].join(' ')
+
 // Moves the beats of a section to `times` (one per beat). `only` picks the
 // beats that may move. The section grows if a beat ends up outside, up to the
 // neighbouring sections (`min`, `max`); a beat that doesn't fit there stays.
