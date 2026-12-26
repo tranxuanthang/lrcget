@@ -1,6 +1,6 @@
 // Beats recorded by holding a key while the song plays, and how they are cut
 // into sections. Beats are { t, color, len } like everywhere in the editor.
-import { DEFAULT_BEAT_LENGTH } from './cueTypes.js'
+import { DEFAULT_BEAT_LENGTH, beatEnd } from './cueTypes.js'
 
 const EPSILON = 1e-6
 const round = t => Math.round(t * 1000) / 1000
@@ -59,6 +59,21 @@ export const shareRoom = (from, to, { before, after }) => {
   if (room >= wanted) return [from + after, to - before]
   const border = from + (room * after) / wanted
   return [border, border]
+}
+
+// How far from its beats a fitted section starts and ends
+export const FIT_MARGIN = 0.1
+
+// The start and end of a section without the empty parts around its beats. It only
+// gets shorter; null if there is nothing to cut.
+export const fitSection = ({ start, end, beats }) => {
+  if (!beats.length || !Number.isFinite(end)) return null
+  const last = beatEnd(beats, beats.length - 1, end)
+  const fitted = {
+    start: round(Math.max(start, beats[0].t - FIT_MARGIN)),
+    end: round(Math.min(end, last + FIT_MARGIN)),
+  }
+  return fitted.start > start || fitted.end < end ? fitted : null
 }
 
 // Cuts the recorded beats where there are more than `gap` seconds between the

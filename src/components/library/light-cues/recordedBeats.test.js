@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupBeats, heldBeat, putBeats, recordBeat } from './recordedBeats.js'
+import { fitSection, groupBeats, heldBeat, putBeats, recordBeat } from './recordedBeats.js'
 
 const beat = (t, len = null, color = null) => ({ t, color, len })
 const options = { gap: 2, before: 0.4, after: 0.4, duration: 200 }
@@ -134,5 +134,20 @@ describe('groupBeats', () => {
         if (i) expect(s.start).toBeGreaterThanOrEqual(all[i - 1].end)
       })
     }
+  })
+})
+
+describe('fitSection', () => {
+  const beats = [beat(60.31, 0.15), beat(60.55, 0.15)]
+  it('cuts the empty parts around the beats', () => {
+    expect(fitSection({ start: 59.87, end: 62, beats })).toEqual({ start: 60.21, end: 60.8 })
+  })
+  it('never makes a section longer', () => {
+    expect(fitSection({ start: 59.87, end: 60.72, beats })).toEqual({ start: 60.21, end: 60.72 })
+    expect(fitSection({ start: 60.25, end: 60.75, beats })).toBe(null)
+  })
+  it('leaves sections without beats or without an end', () => {
+    expect(fitSection({ start: 1, end: 5, beats: [] })).toBe(null)
+    expect(fitSection({ start: 1, end: null, beats })).toBe(null)
   })
 })

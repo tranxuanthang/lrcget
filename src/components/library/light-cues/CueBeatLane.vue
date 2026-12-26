@@ -176,6 +176,16 @@
             <span>Split</span>
           </button>
           <button
+            class="button text-xs px-2 py-1 rounded flex items-center gap-1"
+            :class="canFit ? 'button-normal' : 'button-disabled'"
+            :disabled="!canFit"
+            title="Shorten the section to its beats (T)"
+            @click="emit('fit')"
+          >
+            <ArrowCollapse class="w-3.5 h-3.5" />
+            <span>Fit</span>
+          </button>
+          <button
             class="button button-normal text-xs px-2 py-1 rounded flex items-center gap-1"
             title="Remove all beats (X)"
             @click="emit('clear')"
@@ -332,6 +342,7 @@ import Waveform from '~icons/mdi/waveform'
 import EyeOff from '~icons/mdi/eye-off-outline'
 import Cancel from '~icons/mdi/cancel'
 import Magnet from '~icons/mdi/magnet'
+import ArrowCollapse from '~icons/mdi/arrow-collapse-horizontal'
 import ContentCut from '~icons/mdi/content-cut'
 import SpectrogramPanel from '@/components/library/edit-lyrics-v2/SpectrogramPanel.vue'
 import { useGlobalState } from '@/composables/global-state.js'
@@ -348,6 +359,7 @@ const props = defineProps({
   canGenerate: { type: Boolean, default: false },
   generateTitle: { type: String, default: '' },
   canAlign: { type: Boolean, default: false },
+  canFit: { type: Boolean, default: false },
   alignTitle: { type: String, default: '' },
   isGenerating: { type: Boolean, default: false },
   tapOffsetMs: { type: Number, default: 60 },
@@ -367,6 +379,7 @@ const emit = defineEmits([
   'resize-beat',
   'select-beat',
   'split',
+  'fit',
   'move-edge',
   'edge-drag-end',
   'set-beat-color',

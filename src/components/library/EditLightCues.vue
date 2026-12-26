@@ -163,6 +163,7 @@
           :last-color="lastColor"
           :can-align="canAlignSelected"
           :align-title="alignTitle"
+          :can-fit="Boolean(selectedSection && fitSection(selectedSection))"
           @seek="seekTo"
           @play="playSection(selectedIndex)"
           @generate="generateBeats(selectedIndex)"
@@ -174,6 +175,7 @@
           @resize-beat="resizeBeat"
           @select-beat="selectedBeat = $event"
           @split="splitSection"
+          @fit="fitSections([selectedSection])"
           @move-edge="moveEdge"
           @edge-drag-end="edgeDragEnd"
           @set-beat-color="setBeatColor"
@@ -227,6 +229,7 @@
             @update-type="setType"
             @accept-suggestion="acceptSuggestion($event)"
             @align="alignSections([sections[$event]])"
+            @fit="fitSections([sections[$event]])"
             @delete="deleteSection"
           />
 
@@ -238,6 +241,14 @@
               @click="alignAll"
             >
               <Magnet class="mr-1" /> Align all
+            </button>
+            <button
+              v-if="sections.some(fitSection)"
+              class="button button-normal text-xs px-3 py-1 rounded-full"
+              title="Shorten all the sections to their beats (Shift+T)"
+              @click="fitSections(sections)"
+            >
+              <ArrowCollapse class="mr-1" /> Fit all
             </button>
             <button
               v-if="sectionsToFix.length"
@@ -290,7 +301,12 @@ import {
   suggestedType,
 } from '@/components/library/light-cues/matchedBeats.js'
 import { prepareWave } from '@/components/library/light-cues/cueWave.js'
-import { groupBeats, heldBeat, recordBeat } from '@/components/library/light-cues/recordedBeats.js'
+import {
+  fitSection,
+  groupBeats,
+  heldBeat,
+  recordBeat,
+} from '@/components/library/light-cues/recordedBeats.js'
 import { usePlayer } from '@/composables/player.js'
 import { useGlobalState } from '@/composables/global-state.js'
 import CueStemButtons from '@/components/library/light-cues/CueStemButtons.vue'
@@ -300,6 +316,7 @@ import CallSplit from '~icons/mdi/call-split'
 import Keyboard from '~icons/mdi/keyboard'
 import AutoFix from '~icons/mdi/auto-fix'
 import Magnet from '~icons/mdi/magnet'
+import ArrowCollapse from '~icons/mdi/arrow-collapse-horizontal'
 import Plus from '~icons/mdi/plus'
 import LightbulbOn from '~icons/mdi/lightbulb-on'
 
@@ -328,6 +345,7 @@ const SHORTCUTS = [
   ['Delete', 'Remove the selected beat'],
   ['X', 'Remove all beats of the section'],
   ['K', 'Split the section at the playhead'],
+  ['T / Shift+T', 'Shorten the section / all of them to their beats'],
   ['C', 'Color the selected beat with the last color'],
   ['Shift+C', "Clear the selected beat's color"],
   ['Ctrl+Space', 'Play / pause'],
@@ -743,6 +761,19 @@ const splitSection = () => {
   sections.value.splice(selectedIndex.value + 1, 0, second)
   selectedIndex.value += 1
   selectedBeat.value = -1
+  touch()
+}
+
+// Without the empty parts before the first beat and after the last one
+const fitSections = list => {
+  const fitted = list.map(section => [section, fitSection(section)]).filter(([, fit]) => fit)
+  if (!fitted.length) {
+    toast.info('Nothing to shorten: the sections already fit their beats')
+    return
+  }
+  const before = snapshot()
+  fitted.forEach(([section, fit]) => Object.assign(section, fit))
+  undo.value = { label: 'Undo fit', sections: before, recorded: null, made: snapshot() }
   touch()
 }
 
@@ -1448,6 +1479,10 @@ const onKeyDown = event => {
       break
     case 'k':
       splitSection()
+      break
+    case 't':
+      if (shift) fitSections(sections.value)
+      else if (selectedSection.value) fitSections([selectedSection.value])
       break
     case 'c':
       setBeatColor(shift ? null : lastColor.value)

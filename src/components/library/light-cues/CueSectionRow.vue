@@ -134,6 +134,22 @@
       >
         <Magnet />
       </button>
+      <button
+        class="shrink-0 h-6 w-6 rounded-full text-sm flex items-center justify-center transition"
+        :class="[
+          isFitted
+            ? 'button-primary'
+            : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-500 dark:text-neutral-400',
+          canFit ? 'hover:brightness-125' : 'cursor-default',
+          { 'opacity-30': !canFit && !isFitted, invisible: isBlackout(section) },
+        ]"
+        :disabled="!canFit"
+        :aria-pressed="isFitted"
+        :title="fitTitle"
+        @click.stop="emit('fit', index)"
+      >
+        <ArrowCollapse />
+      </button>
     </div>
 
     <div class="flex-none flex gap-3">
@@ -198,10 +214,12 @@ import Play from '~icons/mdi/play'
 import Equal from '~icons/mdi/equal'
 import Rewind from '~icons/mdi/rewind'
 import Forward from '~icons/mdi/fast-forward'
+import ArrowCollapse from '~icons/mdi/arrow-collapse-horizontal'
 import Magnet from '~icons/mdi/magnet'
 import Trash from '~icons/mdi/trash-can'
 import CueTypeButtons from './CueTypeButtons.vue'
 import { beatEnd, cueType, formatCueTime, isBlackout } from './cueTypes.js'
+import { fitSection } from './recordedBeats.js'
 
 const props = defineProps({
   section: { type: Object, required: true },
@@ -226,6 +244,7 @@ const emit = defineEmits([
   'update-type',
   'accept-suggestion',
   'align',
+  'fit',
   'delete',
 ])
 
@@ -233,6 +252,13 @@ const hovered = ref(false)
 const type = computed(() => cueType(props.section.source))
 const hasStart = computed(() => Number.isFinite(props.section.start))
 const hasEnd = computed(() => Number.isFinite(props.section.end))
+const canFit = computed(() => Boolean(fitSection(props.section)))
+const isFitted = computed(() => hasEnd.value && props.section.beats.length > 0 && !canFit.value)
+const fitTitle = computed(() => {
+  if (canFit.value) return 'Shorten the section to its beats (T)'
+  if (isFitted.value) return 'The section fits its beats'
+  return hasEnd.value ? 'No beats to fit' : 'The section has no end yet'
+})
 const controlsVisible = computed(() => hovered.value || props.isActive)
 const isPlaying = computed(
   () =>
