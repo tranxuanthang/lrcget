@@ -352,7 +352,7 @@ const props = defineProps({
   isGenerating: { type: Boolean, default: false },
   tapOffsetMs: { type: Number, default: 60 },
   sensitivity: { type: Number, default: 0.5 },
-  lastColor: { type: String, default: '#ffd400' },
+  lastColor: { type: String, default: '#ffff00' },
 })
 
 const emit = defineEmits([
@@ -382,12 +382,12 @@ const hoveredBeat = ref(-1)
 
 const COLOR_PRESETS = [
   { label: 'No color (follow the music)', value: null },
-  { label: 'Yellow', value: '#ffd400' },
-  { label: 'Orange / fire', value: '#ff6a00' },
+  { label: 'Yellow', value: '#ffff00' },
+  { label: 'Orange / fire', value: '#ff8000' },
   { label: 'Red', value: '#ff0000' },
   { label: 'Green', value: '#00ff00' },
   { label: 'Blue', value: '#0000ff' },
-  { label: 'Purple', value: '#a020ff' },
+  { label: 'Purple', value: '#ff00ff' },
   { label: 'White', value: '#ffffff' },
 ]
 
