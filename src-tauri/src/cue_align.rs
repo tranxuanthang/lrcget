@@ -28,6 +28,9 @@ const LONG_BEAT: f64 = 0.2;
 /// be cut from the rest by what is heard, and the part needs this many beats.
 const CUT_RATIO: f64 = 0.45;
 const CUT_BEATS: usize = 3;
+/// And both parts have to match their type at least this well: long passages
+/// that fit nothing were cut all over.
+const CUT_SCORE: f64 = 0.2;
 /// "other" is what is left of every instrument, so when all of them hit
 /// together it is the least useful answer.
 const OTHER_WEIGHT: f64 = 0.8;
@@ -247,6 +250,15 @@ impl Marked {
     fn is_held(&self, beat: usize) -> bool {
         self.lengths.get(beat).copied().flatten().is_some_and(|length| length > TAP_LENGTH + 1e-6)
     }
+
+    /// From held beats to taps at `beat`, or the other way, with enough of each.
+    fn changes_hold(&self, beat: usize) -> bool {
+        let before = self.is_held(beat - 1);
+        beat >= CUT_BEATS
+            && beat + CUT_BEATS <= self.beats.len()
+            && (beat - CUT_BEATS..beat).all(|i| self.is_held(i) == before)
+            && (beat..beat + CUT_BEATS).all(|i| self.is_held(i) != before)
+    }
 }
 
 // a kick is part of the drums: those two are never told apart by a cut
@@ -260,41 +272,18 @@ fn rival(suggestions: &[Suggestion], other: &str) -> f64 {
     score / suggestions[0].score
 }
 
-/// Where a passage changes from one type to another. People hold the key for
-/// a voice and tap for a clap, so that change is taken first; then the place
-/// where each side sounds like something the other doesn't.
+/// Where a passage changes from one type to another: where each side clearly
+/// sounds like something the other doesn't. People hold the key for a voice and
+/// tap for a clap, but they also tap the short syllables of a voice, so that
+/// alone only decides without the stems.
 fn find_cuts(marked: &Marked, sources: &HashMap<&str, Arc<Hits>>) -> Vec<usize> {
     let count = marked.beats.len();
-    let mut cuts: Vec<usize> = (2..count.saturating_sub(1))
-        .filter(|&i| {
-            let (before, after) = (marked.is_held(i - 1), marked.is_held(i));
-            before != after && marked.is_held(i - 2) == before && marked.is_held(i + 1) == after
-        })
-        .collect();
-
-    // held or tapped, but the same instrument: no reason to cut
+    let mut cuts = Vec::new();
     if has_all(sources) {
-        let mut from = 0;
-        let all = std::mem::take(&mut cuts);
-        for (i, &cut) in all.iter().enumerate() {
-            let to = all.get(i + 1).copied().unwrap_or(count);
-            let (left, right) =
-                (suggest(&marked.part(from, cut), sources), suggest(&marked.part(cut, to), sources));
-            let same = matches!((left.first(), right.first()),
-                (Some(l), Some(r)) if family(l.source) == family(r.source));
-            if !same {
-                cuts.push(cut);
-                from = cut;
-            }
-        }
-
-        let mut edges = vec![0];
-        edges.extend(&cuts);
-        edges.push(count);
-        for part in edges.windows(2) {
-            cut_by_sound(marked, part[0], part[1], sources, &mut cuts);
-        }
+        cut_by_sound(marked, 0, count, sources, &mut cuts);
         cuts.sort_unstable();
+    } else {
+        cuts.extend((CUT_BEATS..(count + 1).saturating_sub(CUT_BEATS)).filter(|&i| marked.changes_hold(i)));
     }
     cuts
 }
@@ -315,9 +304,10 @@ fn cut_by_sound(
             continue;
         }
         let worst = rival(&left, family(r.source)).max(rival(&right, family(l.source)));
-        if worst < CUT_RATIO {
+        if worst < CUT_RATIO && l.score.min(r.score) >= CUT_SCORE {
             let pause = (marked.beats[cut] - marked.beats[cut - 1]).min(1.0);
-            let quality = (1.0 - worst) * pause;
+            let hold = if marked.changes_hold(cut) { 2.0 } else { 1.0 };
+            let quality = (1.0 - worst) * pause * hold;
             if best.map_or(true, |(other, _)| quality > other) {
                 best = Some((quality, cut));
             }
@@ -494,6 +484,21 @@ mod tests {
         assert!(cuts(&[tap; 6], &HashMap::new()).is_empty());
         // a single tap among held beats is not a change
         assert!(cuts(&[held, held, held, held, held, tap], &HashMap::new()).is_empty());
+        // two taps are too little to tell, whatever they sound like
+        let short = [2.03, 4.02, 4.23, 4.44, 4.6];
+        let few = |sources: &HashMap<&str, Arc<Hits>>| {
+            let section = Marked {
+                source: "manual".into(),
+                beats: short[..].to_vec(),
+                lengths: vec![tap, tap, held, held, held],
+            };
+            match_section(&section, sources).cuts
+        };
+        assert!(few(&sources).is_empty() && few(&HashMap::new()).is_empty());
+        // nothing heard on one side is no evidence of another type
+        let mut quiet = sources.clone();
+        quiet.insert("drums", hits(&[20.0, 21.0]));
+        assert!(cuts(&[held, held, held, tap, tap, tap], &quiet).is_empty());
         // the same instrument, held or not, stays together
         let mut drums = sources.clone();
         drums.insert("drums", hits(&[1.0, 1.5, 2.0, 4.0, 4.2, 4.4]));
