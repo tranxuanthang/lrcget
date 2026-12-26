@@ -60,52 +60,54 @@
           : 'text-neutral-600 dark:text-neutral-400'
       "
     >
-      <span class="shrink-0 inline-block w-2 h-2 rounded-full" :class="type.color" />
-      <select
-        :value="section.source"
-        class="shrink-0 bg-transparent text-sm outline-none cursor-pointer"
-        title="Where the beats come from"
-        @click.stop
-        @change="emit('update-type', index, $event.target.value)"
-      >
-        <option v-for="key in CUE_TYPE_KEYS" :key="key" :value="key">
-          {{ CUE_TYPES[key].label }}
-        </option>
-      </select>
+      <CueTypeButtons
+        class="shrink-0"
+        :model-value="section.source"
+        @update:model-value="emit('update-type', index, $event)"
+      />
 
-      <button
-        v-if="isMixed"
-        class="shrink-0 px-2 h-5 rounded-full text-xs text-white bg-hoa-1100 opacity-90 hover:opacity-100"
-        title="The beats follow more than one kind of sound: click to split the section by type"
-        @click.stop="emit('accept-suggestion', index)"
-      >
-        Split?
-      </button>
-      <button
-        v-else-if="suggestion"
-        class="shrink-0 px-2 h-5 rounded-full text-xs text-white opacity-90 hover:opacity-100"
-        :class="cueType(suggestion).color"
-        :title="`The beats sound like ${cueType(suggestion).label}: click to use that type`"
-        @click.stop="emit('accept-suggestion', index)"
-      >
-        {{ cueType(suggestion).label }}?
-      </button>
+      <!-- always there, so the strips of all the rows are as wide -->
+      <div class="shrink-0 w-16 flex justify-center">
+        <button
+          v-if="isMixed"
+          class="shrink-0 px-2 h-5 rounded-full text-xs text-white bg-hoa-1100 opacity-90 hover:opacity-100"
+          title="The beats follow more than one kind of sound: click to split the section by type"
+          @click.stop="emit('accept-suggestion', index)"
+        >
+          Split?
+        </button>
+        <button
+          v-else-if="suggestion"
+          class="shrink-0 px-2 h-5 rounded-full text-xs text-white opacity-90 hover:opacity-100"
+          :class="cueType(suggestion).color"
+          :title="`The beats sound like ${cueType(suggestion).label}: click to use that type`"
+          @click.stop="emit('accept-suggestion', index)"
+        >
+          {{ cueType(suggestion).label }}?
+        </button>
+      </div>
 
-      <!-- the section's beats at a glance -->
+      <!-- the section's beats with their lengths. All the rows have the same time scale -->
       <div
-        class="relative grow h-3 min-w-0 rounded-sm bg-neutral-200/70 dark:bg-neutral-700/60 overflow-hidden"
+        class="relative grow h-3.5 min-w-0 rounded-sm bg-neutral-200/60 dark:bg-neutral-700/30 overflow-hidden"
+        :title="`This width is ${scale.toFixed(1)} s, the longest section`"
       >
+        <div
+          v-if="hasEnd"
+          class="absolute inset-y-0 left-0 rounded-sm bg-neutral-300 dark:bg-neutral-700"
+          :style="{ width: `${percent(section.end)}%` }"
+        />
         <div
           v-for="(beat, beatIndex) in section.beats"
           :key="beatIndex"
-          class="absolute top-0 bottom-0 w-[2px] rounded-sm"
+          class="absolute inset-y-0 min-w-[2px] rounded-sm"
           :class="beat.color ? '' : type.color"
-          :style="{ left: `${beatPercent(beat.t)}%`, backgroundColor: beat.color || undefined }"
+          :style="{ ...beatSpan(beatIndex), backgroundColor: beat.color || undefined }"
         />
         <div
           v-if="isPlaying"
-          class="absolute top-0 bottom-0 w-px bg-neutral-900 dark:bg-white"
-          :style="{ left: `${beatPercent(progress)}%` }"
+          class="absolute inset-y-0 w-px bg-neutral-900 dark:bg-white"
+          :style="{ left: `${percent(progress)}%` }"
         />
       </div>
       <span class="shrink-0 text-xs tabular-nums w-14 text-right"
@@ -176,13 +178,15 @@ import Equal from '~icons/mdi/equal'
 import Rewind from '~icons/mdi/rewind'
 import Forward from '~icons/mdi/fast-forward'
 import Trash from '~icons/mdi/trash-can'
-import { CUE_TYPES, CUE_TYPE_KEYS, cueType, formatCueTime } from './cueTypes.js'
+import CueTypeButtons from './CueTypeButtons.vue'
+import { beatEnd, cueType, formatCueTime } from './cueTypes.js'
 
 const props = defineProps({
   section: { type: Object, required: true },
   index: { type: Number, required: true },
   isActive: { type: Boolean, default: false },
   progress: { type: Number, default: 0 }, // seconds
+  scale: { type: Number, required: true }, // seconds that fit in the strip of beats
   isMixed: { type: Boolean, default: false }, // it should be split by type
   suggestion: { type: String, default: null }, // a type that fits its beats better
 })
@@ -218,9 +222,14 @@ const rowClass = computed(() => {
   return 'bg-transparent'
 })
 
-const beatPercent = t => {
-  const { start, end } = props.section
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0
-  return Math.max(0, Math.min(100, ((t - start) / (end - start)) * 100))
+// where a time is in the strip
+const percent = t =>
+  hasStart.value && props.scale > 0
+    ? Math.max(0, Math.min(100, ((t - props.section.start) / props.scale) * 100))
+    : 0
+const beatSpan = index => {
+  const { beats, end } = props.section
+  const left = percent(beats[index].t)
+  return { left: `${left}%`, width: `${percent(beatEnd(beats, index, end)) - left}%` }
 }
 </script>

@@ -21,12 +21,22 @@
         title="Recorded beats, whole song (click to seek)"
         @click="seek"
       >
+        <canvas ref="overviewEl" class="absolute inset-0 w-full h-full" />
+        <!-- what has no section yet is dimmed, and each section has the color of its type -->
+        <div
+          v-for="gap in gaps"
+          :key="gap.start"
+          class="absolute inset-y-0 bg-white/75 dark:bg-neutral-900/75"
+          :style="span(gap.start, gap.end)"
+        />
         <div
           v-for="section in finished"
           :key="section.id"
-          class="absolute top-0 bottom-0 bg-neutral-300/70 dark:bg-neutral-700/70"
+          class="absolute inset-y-0 min-w-[3px] border-x border-neutral-800 dark:border-white"
           :style="span(section.start, section.end)"
-        />
+        >
+          <div class="absolute inset-x-0 bottom-0 h-1.5" :class="cueType(section.source).color" />
+        </div>
         <div
           v-for="group in groups"
           :key="group.start"
@@ -52,6 +62,51 @@
       </div>
       <span class="shrink-0 tabular-nums w-20 text-right">{{ beats.length }} recorded</span>
     </div>
+
+    <CueWave
+      :wave="wave"
+      :message="waveMessage"
+      :duration="duration"
+      :progress="progress"
+      :seconds="waveSeconds"
+      @seek="emit('seek', $event)"
+      @update:seconds="waveSeconds = $event"
+    >
+      <template v-for="section in finished" :key="section.id">
+        <div
+          class="absolute inset-y-0 bg-neutral-500/20 border-x border-neutral-400/60"
+          :style="span(section.start, section.end)"
+        />
+        <div
+          v-for="(beat, i) in section.beats"
+          :key="i"
+          class="absolute bottom-0 h-2.5 min-w-[2px] rounded-sm"
+          :class="beat.color ? '' : cueType(section.source).color"
+          :style="{
+            ...span(beat.t, beatEnd(section.beats, i, section.end)),
+            backgroundColor: beat.color || undefined,
+          }"
+        />
+      </template>
+      <div
+        v-for="group in groups"
+        :key="group.start"
+        class="absolute inset-y-0 bg-hoa-1000/10 border-x border-hoa-1000"
+        :style="span(group.start, group.end)"
+      />
+      <div
+        v-for="beat in beats"
+        :key="beat.t"
+        class="absolute bottom-0 h-4 min-w-[2px] rounded-sm ring-1 ring-black/40"
+        :class="color"
+        :style="span(beat.t, recordedEnd(beat))"
+      />
+      <div
+        v-if="held"
+        class="absolute bottom-0 h-4 min-w-[3px] bg-red-500"
+        :style="span(held.start, Math.max(held.start, progress))"
+      />
+    </CueWave>
 
     <div v-if="beats.length || undoLabel" class="flex items-center gap-3">
       <template v-if="beats.length">
@@ -85,7 +140,7 @@
         </label>
         <label
           class="flex items-center gap-1"
-          title="Beat type of the new sections. Auto listens to the stems and picks it for each one"
+          title="Beat type of the new sections. Auto listens to the stems and picks it for each one; without stems they stay undefined until there are"
         >
           Type
           <select
@@ -93,7 +148,7 @@
             class="bg-transparent outline-none cursor-pointer"
             @change="pickType"
           >
-            <option value="auto" :disabled="!canMatch">Auto</option>
+            <option value="auto">Auto</option>
             <option v-for="key in CUE_TYPE_KEYS" :key="key" :value="key">
               {{ CUE_TYPES[key].label }}
             </option>
@@ -147,12 +202,14 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import CallSplit from '~icons/mdi/call-split'
 import Close from '~icons/mdi/close'
 import Record from '~icons/mdi/record'
 import Undo from '~icons/mdi/undo'
-import { CUE_TYPES, CUE_TYPE_KEYS, cueType } from './cueTypes.js'
+import CueWave from './CueWave.vue'
+import { CUE_TYPES, CUE_TYPE_KEYS, beatEnd, cueType } from './cueTypes.js'
+import { drawWave } from './cueWave.js'
 import { recordedEnd } from './recordedBeats.js'
 
 const FIELDS = [
@@ -186,12 +243,13 @@ const props = defineProps({
   sections: { type: Array, required: true },
   plan: { type: Object, required: true }, // what groupBeats would do now
   settings: { type: Object, required: true }, // { gap, before, after } seconds, type, align
-  fallbackType: { type: String, required: true }, // instead of Auto without stems
   canMatch: { type: Boolean, default: false }, // the stems are there
   isMaking: { type: Boolean, default: false },
   duration: { type: Number, default: 0 },
   progress: { type: Number, default: 0 },
   undoLabel: { type: String, default: null },
+  wave: { type: Object, default: null }, // from prepareWave
+  waveMessage: { type: String, default: '' }, // while there is no wave
 })
 
 const emit = defineEmits([
@@ -206,12 +264,36 @@ const emit = defineEmits([
 ])
 
 const stripEl = ref(null)
-const type = computed(() =>
-  props.settings.type === 'auto' && !props.canMatch ? props.fallbackType : props.settings.type
-)
+const overviewEl = ref(null)
+const waveSeconds = ref(8)
+
+const drawOverview = () => {
+  if (overviewEl.value) drawWave(overviewEl.value, props.wave, 0, props.duration)
+}
+watch([() => props.wave, () => props.duration], drawOverview, { flush: 'post' })
+let observer = null
+onMounted(() => {
+  observer = new ResizeObserver(drawOverview)
+  observer.observe(stripEl.value)
+})
+onUnmounted(() => observer?.disconnect())
+
+const type = computed(() => props.settings.type)
 const color = computed(() => cueType(type.value).color)
 const groups = computed(() => props.plan.created)
 const finished = computed(() => props.sections.filter(s => Number.isFinite(s.end)))
+// the parts of the song between sections; none while there are no sections
+const gaps = computed(() => {
+  if (!finished.value.length) return []
+  const list = []
+  let at = 0
+  for (const { start, end } of [...finished.value].sort((a, b) => a.start - b.start)) {
+    if (start > at) list.push({ start: at, end: start })
+    at = Math.max(at, end)
+  }
+  if (at < props.duration) list.push({ start: at, end: props.duration })
+  return list
+})
 const makeLabel = computed(() => {
   const { created, extended } = props.plan
   const parts = []

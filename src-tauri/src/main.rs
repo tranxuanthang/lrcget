@@ -19,6 +19,7 @@ pub mod scanner;
 pub mod state;
 pub mod utils;
 pub mod vocal_stem;
+pub mod waveform;
 pub mod word_segmentation;
 
 use persistent_entities::{
@@ -1765,6 +1766,14 @@ async fn match_cue_beats(
     cue_align::match_beats(&app_handle, &file_path, sections).await
 }
 
+#[tauri::command]
+async fn get_cue_waveform(file_path: String) -> Result<waveform::Waveform, String> {
+    let path = std::path::PathBuf::from(file_path);
+    tokio::task::spawn_blocking(move || waveform::read(&path))
+        .await
+        .map_err(|err| format!("Reading the waveform failed: {err}"))?
+}
+
 #[tokio::main]
 async fn main() {
     let builder = tauri::Builder::default()
@@ -1847,6 +1856,7 @@ async fn main() {
             save_light_cues,
             generate_cue_beats,
             match_cue_beats,
+            get_cue_waveform,
             get_cue_stems,
             set_cue_preview,
             get_cue_preview_status,

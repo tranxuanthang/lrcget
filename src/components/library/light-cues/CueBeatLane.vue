@@ -191,6 +191,12 @@
           class="shrink-0 rounded-b-none"
           @seek="emit('seek', $event)"
         />
+        <!-- may be another stem than the one that plays -->
+        <span
+          v-if="filePath && spectrogramVisible"
+          class="absolute left-1.5 top-1.5 z-10 px-1.5 py-0.5 rounded text-xs text-white bg-black/60 pointer-events-none"
+          >{{ spectrogramLabel }}</span
+        >
 
         <div
           ref="timelineEl"

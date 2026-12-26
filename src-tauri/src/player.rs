@@ -24,6 +24,9 @@ pub struct Player {
     manager: AudioManager,
     #[serde(skip)]
     sound_handle: Option<StreamingSoundHandle<FromFileError>>,
+    /// Where the last seek went, and the position the sound said before it.
+    #[serde(skip)]
+    sought: Option<(f64, f64)>,
     #[serde(skip)]
     pub track: Option<PlayableTrack>,
     pub status: PlayerStatus,
@@ -40,6 +43,7 @@ impl Player {
         Ok(Player {
             manager,
             sound_handle: None,
+            sought: None,
             track: None,
             status: PlayerStatus::Stopped,
             progress: 0.0,
@@ -66,9 +70,26 @@ impl Player {
 
         match self.sound_handle {
             Some(ref mut sound_handle) => {
-                self.progress = sound_handle.position();
+                let position = sound_handle.position();
+                let paused = matches!(self.status, PlayerStatus::Paused);
+                self.progress = Self::progress_after_seek(&mut self.sought, position, paused);
             }
             None => {}
+        }
+    }
+
+    /// A paused sound keeps saying where it was before a seek until it plays
+    /// again: until then it is where the seek went.
+    fn progress_after_seek(sought: &mut Option<(f64, f64)>, position: f64, paused: bool) -> f64 {
+        match sought {
+            Some((target, before)) if paused || position == *before => {
+                *before = position;
+                *target
+            }
+            _ => {
+                *sought = None;
+                position
+            }
         }
     }
 
@@ -113,6 +134,7 @@ impl Player {
     /// Seeks; a paused sound resumes unless `keep_paused` is set.
     pub fn seek_keeping_state(&mut self, position: f64, keep_paused: bool) {
         if let Some(ref mut sound_handle) = self.sound_handle {
+            self.sought = Some((position.clamp(0.0, self.duration.max(0.0)), sound_handle.position()));
             match sound_handle.state() {
                 PlaybackState::Playing => sound_handle.seek_to(position),
                 _ => {
@@ -129,6 +151,7 @@ impl Player {
         if let Some(ref mut sound_handle) = self.sound_handle {
             sound_handle.stop(Tween::default());
             self.sound_handle = None;
+            self.sought = None;
             self.track = None;
             self.duration = 0.0;
             self.progress = 0.0;
@@ -196,6 +219,18 @@ mod tests {
                 db_actual.0
             );
         }
+    }
+
+    #[test]
+    fn a_paused_seek_shows_where_it_went() {
+        let mut sought = Some((100.0, 66.0));
+        // the pause may take a moment more than the seek
+        assert_eq!(Player::progress_after_seek(&mut sought, 66.01, true), 100.0);
+        assert_eq!(Player::progress_after_seek(&mut sought, 66.01, true), 100.0);
+        // playing again: the sound still says the old position for an instant
+        assert_eq!(Player::progress_after_seek(&mut sought, 66.01, false), 100.0);
+        assert_eq!(Player::progress_after_seek(&mut sought, 100.02, false), 100.02);
+        assert_eq!(Player::progress_after_seek(&mut sought, 66.01, false), 66.01);
     }
 
     #[test]

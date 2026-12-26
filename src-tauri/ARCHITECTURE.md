@@ -31,6 +31,7 @@ src-tauri/
 │   ├── vocal_stem.rs        # Demucs vocal-stem lookup/separation for the V2 editor
 │   ├── cue_align.rs         # Beats marked by hand vs. the stems: suggested type, exact times
 │   ├── cue_preview.rs       # Live UDP preview of the light-cue editor on HyperHDR
+│   ├── waveform.rs          # Colored waveform of the light-cue editor
 │   ├── light_cues.rs        # Light-cue files for HyperHDR: folder setting, load/save, 4-stem Demucs, beat detection
 │   ├── scanner/             # Incremental file scanning (NEW)
 │   │   ├── scan.rs          # Single-pass streaming scanner
@@ -480,6 +481,10 @@ Per-song beat sequences for HyperHDR, played back by the user's youtube-music `l
 ### Light Cue Matching (`cue_align.rs`)
 
 `match_cue_beats(filePath, sections: [{ source, beats, lengths }])` returns per section `{ suggestions: [{ source, score }], source, beats, matched, cuts }`, from the stems on disk (it never separates). Each source's hits are detected in the whole song and cached for the song being edited. A section is first moved as a whole (-100..+60 ms) to fit the hits best, then each beat goes to its hit within 70 ms; beats without one follow the others if at least half matched. `cuts` are the beats where the type changes: where held beats (longer than 0.15 s) turn into tapped ones or back (2+ on each side, unless both sound like the same instrument), then where each side sounds like something the other does not (3+ on each side); without stems only held/tapped counts. A source's score = beats on its hits x how much of its hits between them were marked x its loudness there; long beats count against drums and bass and are lenient with the soft starts of vocals, short ones count 0.65 for bass, and `other` always 0.8. Suggestions need all the stems; alignment only the section type's own (`manual` uses the best suggestion). `cargo test real_songs -- --ignored --nocapture` with `CUE_CHECK` prints the result for real songs.
+
+### Colored Waveform (`waveform.rs`)
+
+`get_cue_waveform(filePath)` returns `{ per_second: 100, peaks, bands }` of a whole audio file (the song or a stem): the highest sample of every 10 ms (0-255 of the loudest) and its RMS below 400 Hz, between, and above 5 kHz (0-999, one after the other), from three filter chains run in parallel. It needs no stems.
 
 ### Light Cue Preview (`cue_preview.rs`)
 

@@ -2,20 +2,36 @@
 // `stem` is the Demucs stem the wand listens to (null = the full song);
 // `hz` is the spectrogram range that shows that kind of beat best.
 export const CUE_TYPES = {
-  kick: { label: 'Kick', stem: 'drums', color: 'bg-red-500', hz: [30, 1000] },
-  drums: { label: 'Drums', stem: 'drums', color: 'bg-orange-500', hz: [30, 12000] },
-  bass: { label: 'Bass', stem: 'bass', color: 'bg-purple-500', hz: [30, 1000] },
-  vocals: { label: 'Vocals', stem: 'vocals', color: 'bg-sky-500', hz: [50, 8000] },
-  other: { label: 'Other', stem: 'other', color: 'bg-emerald-500', hz: [50, 8000] },
-  mix: { label: 'Song (low end)', stem: null, color: 'bg-yellow-500', hz: [30, 1000] },
-  manual: { label: 'Manual', stem: undefined, color: 'bg-neutral-500', hz: [50, 8000] },
+  kick: { label: 'Kick', icon: '🦶', stem: 'drums', color: 'bg-red-500', hz: [30, 1000] },
+  drums: { label: 'Drums', icon: '🥁', stem: 'drums', color: 'bg-orange-500', hz: [30, 12000] },
+  bass: { label: 'Bass', icon: '🎸', stem: 'bass', color: 'bg-purple-500', hz: [30, 1000] },
+  vocals: { label: 'Vocals', icon: '🎤', stem: 'vocals', color: 'bg-sky-500', hz: [50, 8000] },
+  other: { label: 'Other', icon: '🎹', stem: 'other', color: 'bg-emerald-500', hz: [50, 8000] },
+  mix: { label: 'Song (low end)', icon: '🎵', stem: null, color: 'bg-yellow-500', hz: [30, 1000] },
+  // not known (yet): beats marked by hand. 'manual' is its name in the files
+  manual: {
+    label: 'Undefined',
+    title: 'Undefined: guessed when there are stems',
+    icon: '❔',
+    stem: undefined,
+    color: 'bg-neutral-500',
+    hz: [50, 8000],
+  },
 }
 
 export const CUE_TYPE_KEYS = Object.keys(CUE_TYPES)
 
 export const cueType = key => CUE_TYPES[key] ?? CUE_TYPES.manual
 
-// Stems shown in the audio dropdown, in this order
+// Stems that can be heard (CueStemButtons.vue), in this order
+export const STEM_ICONS = {
+  song: '🎵',
+  drums: '🥁',
+  bass: '🎸',
+  vocals: '🎤',
+  other: '🎹',
+  instrumental: '🎼',
+}
 export const STEM_LABELS = {
   drums: 'Drums',
   bass: 'Bass',

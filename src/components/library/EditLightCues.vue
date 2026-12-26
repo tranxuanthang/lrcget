@@ -82,14 +82,6 @@
         <CallSplit class="mr-1" :class="{ 'animate-pulse': isSeparating }" />
         {{ isSeparating ? 'Generating stems…' : 'Generate stems' }}
       </button>
-      <select
-        v-model="audioStem"
-        class="h-8 px-3 rounded-full text-sm bg-neutral-200 dark:bg-neutral-700 text-neutral-800 dark:text-neutral-200 outline-none cursor-pointer"
-        title="What to play and show in the spectrogram"
-      >
-        <option value="song">Song</option>
-        <option v-for="(label, key) in availableStems" :key="key" :value="key">{{ label }}</option>
-      </select>
       <button
         class="button button-normal p-1.5 rounded-full text-sm h-8 w-8 ml-1"
         title="Keyboard shortcuts"
@@ -101,9 +93,10 @@
 
     <div class="grow flex flex-col gap-2 h-full min-h-0">
       <div
-        class="toolbar bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700"
+        class="toolbar flex items-center bg-neutral-100 dark:bg-neutral-800 rounded-lg border border-neutral-200 dark:border-neutral-700"
       >
         <EditLyricsV2PlayerBar
+          class="grow min-w-0"
           :status="isThisSource ? status : 'stopped'"
           :duration="track?.duration || 0"
           :progress="isThisSource ? progress || 0 : 0"
@@ -112,6 +105,12 @@
           @pause="pause"
           @seek="seekTo"
           @set-playback-speed="setPlaybackSpeed"
+        />
+        <CueStemButtons
+          :model-value="audioStem"
+          :stems="availableStems"
+          class="shrink-0 pr-4"
+          @update:model-value="chooseAudio"
         />
       </div>
 
@@ -132,12 +131,13 @@
           :sections="sections"
           :plan="recordPlan"
           :settings="recordSettings"
-          :fallback-type="lastType"
           :can-match="canMatch"
           :is-making="isMaking"
           :duration="track?.duration || 0"
           :progress="now"
           :undo-label="undoLabel"
+          :wave="wave"
+          :wave-message="waveMessage"
           @press="startRecording()"
           @release="stopRecording"
           @make="makeSections"
@@ -152,7 +152,7 @@
           class="mt-2"
           :section="selectedSection"
           :file-path="spectrogramPath"
-          :spectrogram-label="audioStem === 'song' ? 'Song' : availableStems[audioStem]"
+          :spectrogram-label="spectrogramLabel"
           :progress="now"
           :selected-beat="selectedBeat"
           :can-generate="canGenerateSelected"
@@ -212,6 +212,7 @@
             :index="index"
             :is-active="index === selectedIndex"
             :progress="now"
+            :scale="longestSection"
             :suggestion="suggestionFor(section)"
             :is-mixed="isMixed(section)"
             @select="selectSection"
@@ -221,7 +222,7 @@
             @nudge-start="nudgeStart"
             @nudge-end="nudgeEnd"
             @update-type="setType"
-            @accept-suggestion="acceptSuggestions([sections[$event]])"
+            @accept-suggestion="acceptSuggestion($event)"
             @delete="deleteSection"
           />
 
@@ -258,7 +259,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, markRaw, onMounted, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { open, ask } from '@tauri-apps/plugin-dialog'
 import { useToast } from 'vue-toastification'
@@ -271,6 +272,7 @@ import {
   BEAT_GAP,
   CUE_TYPES,
   MIN_BEAT_LENGTH,
+  STEM_ICONS,
   STEM_LABELS,
   beatEnd,
   beatLength,
@@ -281,9 +283,11 @@ import {
   splitAtCuts,
   suggestedType,
 } from '@/components/library/light-cues/matchedBeats.js'
+import { prepareWave } from '@/components/library/light-cues/cueWave.js'
 import { groupBeats, heldBeat, recordBeat } from '@/components/library/light-cues/recordedBeats.js'
 import { usePlayer } from '@/composables/player.js'
 import { useGlobalState } from '@/composables/global-state.js'
+import CueStemButtons from '@/components/library/light-cues/CueStemButtons.vue'
 import ContentSave from '~icons/mdi/content-save'
 import FolderMusic from '~icons/mdi/folder-music'
 import CallSplit from '~icons/mdi/call-split'
@@ -347,6 +351,9 @@ const dirty = ref(false)
 const showShortcuts = ref(false)
 const stems = ref({}) // name -> path
 const audioStem = ref('song')
+// The stem in the spectrogram: that of the open section's type, until another is
+// chosen to hear it
+const spectrogramStem = ref('song')
 const isSeparating = ref(false)
 const isGenerating = ref(false)
 const tapOffsetMs = ref(Number(localStorage.getItem('lightCues.tapOffsetMs') ?? 60))
@@ -365,6 +372,10 @@ const touch = () => {
 const round = t => Math.round(t * 1000) / 1000
 
 const modalTitle = computed(() => (props.track ? `Light cues: ${props.track.title}` : 'Light cues'))
+// the rows draw their beats on this scale, so they can be compared
+const longestSection = computed(() =>
+  Math.max(1, ...sections.value.filter(s => Number.isFinite(s.end)).map(s => s.end - s.start))
+)
 const selectedSection = computed(() => sections.value[selectedIndex.value] ?? null)
 
 // ---------------------------------------------------------------- stems & playback source
@@ -393,7 +404,39 @@ const playbackSource = computed(() => {
     duration: track.duration,
   }
 })
-const spectrogramPath = computed(() => playbackSource.value?.file_path ?? null)
+const spectrogramPath = computed(
+  () => stems.value[spectrogramStem.value] ?? props.track?.file_path ?? null
+)
+const spectrogramLabel = computed(() => {
+  const stem = stems.value[spectrogramStem.value] ? spectrogramStem.value : 'song'
+  return `${STEM_ICONS[stem]} ${STEM_LABELS[stem] ?? 'Song'}`
+})
+const chooseAudio = stem => {
+  audioStem.value = stem
+  spectrogramStem.value = stem
+}
+
+// The waveform of what is heard; it needs no stems
+const waves = ref({}) // by file; null = it could not be read
+const wavePath = computed(() => playbackSource.value?.file_path ?? null)
+const wave = computed(() => waves.value[wavePath.value] ?? null)
+const waveMessage = computed(() =>
+  waves.value[wavePath.value] === null ? 'No waveform for this file' : 'Drawing the waveform…'
+)
+watch(
+  wavePath,
+  async path => {
+    if (!path || waves.value[path]) return
+    try {
+      const read = await invoke('get_cue_waveform', { filePath: path })
+      waves.value[path] = markRaw(prepareWave(read))
+    } catch (error) {
+      console.error(error)
+      waves.value[path] = null
+    }
+  },
+  { immediate: true }
+)
 
 const isThisSource = computed(() => {
   const source = playbackSource.value
@@ -422,6 +465,7 @@ const generateStems = async () => {
   })
   try {
     stems.value = await invoke('separate_cue_stems', { filePath: props.track.file_path })
+    guessWhenHeard = true
     toast.success('Stems ready')
   } catch (error) {
     toast.error(String(error))
@@ -432,15 +476,42 @@ const generateStems = async () => {
 }
 
 // switching the audio keeps the position (like the lyrics editor's "Only vocals")
-watch(audioStem, async (next, previous) => {
-  if (next === previous || !playbackSource.value) return
+let isSwitching = false
+watch(audioStem, async () => {
+  // the switch being made goes on to the latest choice
+  if (isSwitching || !playbackSource.value) return
   if (!playingTrack.value || status.value === 'stopped') return
   const position = progress.value ?? 0
   const wasPlaying = status.value === 'playing'
-  await playTrack(playbackSource.value)
-  if (position > 0) await seek(position)
-  if (!wasPlaying) pause()
+  isSwitching = true
+  try {
+    let played
+    do {
+      played = audioStem.value
+      await playTrack(playbackSource.value)
+      await invoke('seek_track', { position, keepPaused: true })
+      await arrived(position)
+    } while (played !== audioStem.value)
+    // only now: a sound paused before it starts ignores the seek
+    if (!wasPlaying) await invoke('pause_track')
+  } finally {
+    isSwitching = false
+  }
 })
+// The new audio says it is at 0 until the seek is done, and another switch would
+// keep that. Doesn't wait for long, nor when something else has been chosen.
+const arrived = position =>
+  new Promise(resolve => {
+    const finish = () => {
+      unwatch()
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(finish, 1500)
+    const unwatch = watch([progress, audioStem], ([at], [, previousStem]) => {
+      if (audioStem.value !== previousStem || Math.abs((at ?? 0) - position) < 1) finish()
+    })
+  })
 
 // ---------------------------------------------------------------- clock
 
@@ -613,7 +684,23 @@ const setType = (index, type) => {
   if (!section || !CUE_TYPES[type]) return
   section.source = type
   lastType.value = type
+  showType(index)
   touch()
+}
+
+// The stem of the open section's type in the spectrogram; what plays stays. With
+// no type yet, what is heard.
+const showSelectedType = () => {
+  const section = selectedSection.value
+  const { stem } = cueType(section?.source)
+  spectrogramStem.value = stem === undefined ? audioStem.value : (stem ?? 'song')
+}
+// also when the type was guessed, or another section is opened
+watch([() => selectedSection.value?.id, () => selectedSection.value?.source], showSelectedType)
+
+const showType = index => {
+  selectSection(index)
+  showSelectedType()
 }
 
 // split the selected section at the playhead; the second part gets selected,
@@ -651,7 +738,9 @@ const deleteSection = index => {
 
 const playSection = (index, leadIn = 0) => {
   const section = sections.value[index]
-  if (section && Number.isFinite(section.start)) playAt(section.start - leadIn)
+  if (!section) return
+  selectSection(index) // what is heard is what the editor shows
+  if (Number.isFinite(section.start)) playAt(section.start - leadIn)
 }
 
 // ---------------------------------------------------------------- beats
@@ -668,7 +757,7 @@ const generateTitle = computed(() => {
   if (!section) return ''
   const type = cueType(section.source)
   if (type.stem === undefined)
-    return 'Manual sections have no wand: add beats with S or double-click'
+    return 'Undefined sections have no wand: choose a type, or add beats with S or double-click'
   if (!Number.isFinite(section.end)) return 'Set the section end first'
   if (type.stem && !stems.value[type.stem])
     return `Needs the ${type.stem} stem: use "Generate stems"`
@@ -930,7 +1019,8 @@ const makeSections = async () => {
   const added = plan.created.map(section => ({
     ...section,
     id: nextId++,
-    source: auto ? 'manual' : type === 'auto' ? lastType.value : type,
+    // without stems there is nothing to go by: guessed when they are made
+    source: type === 'auto' ? 'manual' : type,
   }))
   // sections may change while the stems are being listened to: go by id
   const extended = plan.extended.map(({ index, ...change }) => ({
@@ -1081,6 +1171,7 @@ const alignAll = () => alignSections(sections.value)
 const matches = ref({})
 let suggestTimer = null
 let suggestRequest = 0
+let guessWhenHeard = false // the stems were just made
 const suggest = async () => {
   const request = ++suggestRequest
   // without stems there are still the changes from held to tapped beats
@@ -1089,6 +1180,10 @@ const suggest = async () => {
     const found = list.length ? await matchBeats(list) : []
     if (request !== suggestRequest) return
     matches.value = Object.fromEntries(list.map((s, i) => [s.id, found[i]]))
+    if (guessWhenHeard && canMatch.value) {
+      guessWhenHeard = false
+      await guessTypes()
+    }
   } catch (error) {
     console.error(error)
   }
@@ -1116,12 +1211,12 @@ const sectionsToFix = computed(() =>
 // Splits the sections that mix types, gives each its suggested type, and
 // aligns the parts of the split ones, that had the wrong sound to follow
 const isAccepting = ref(false)
-const acceptSuggestions = async list => {
+const acceptSuggestions = async (list, { relisten = false } = {}) => {
   if (isAccepting.value) return
   isAccepting.value = true
   try {
     const mixed = list.filter(isMixed)
-    const types = list.filter(s => !isMixed(s)).map(s => ({ id: s.id, type: suggestionFor(s) }))
+    const whole = list.filter(s => !isMixed(s))
     const sent = snapshot()
     const splits = mixed.map(section =>
       splitAtCuts(section, matches.value[section.id].cuts, recordSettings.value).map(part => ({
@@ -1132,6 +1227,8 @@ const acceptSuggestions = async list => {
     )
     const parts = splits.flat()
     const found = parts.length ? await matchNew(parts) : []
+    const heard = relisten && whole.length ? await matchNew(whole) : []
+    const types = whole.map((s, i) => ({ id: s.id, type: heard[i]?.source ?? suggestionFor(s) }))
     if (snapshot() !== sent) return // edited meanwhile: the suggestions are being renewed
 
     const selected = selectedSection.value?.id
@@ -1161,6 +1258,24 @@ const acceptSuggestions = async list => {
   } finally {
     isAccepting.value = false
   }
+}
+
+const acceptSuggestion = async index => {
+  const { id } = sections.value[index]
+  await acceptSuggestions([sections.value[index]])
+  const now = sections.value.findIndex(s => s.id === id)
+  if (now >= 0) showType(now)
+}
+
+// Once there are stems, the types of the sections that were waiting for them
+const guessTypes = async () => {
+  const waiting = sections.value.filter(s => s.source === 'manual' && s.beats.length)
+  if (!waiting.length) return
+  const ids = new Set(waiting.map(s => s.id))
+  await acceptSuggestions(waiting, { relisten: true })
+  const guessed = sections.value.filter(s => ids.has(s.id) && s.source !== 'manual').length
+  if (guessed) toast.success(`Guessed the type of ${guessed} of ${ids.size} sections`)
+  else toast.info('No type fits the undefined sections well enough')
 }
 
 // the strip shows the sections as they would be made
