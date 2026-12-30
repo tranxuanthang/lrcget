@@ -46,7 +46,13 @@
       </div>
       <button
         v-show="isLineControlsVisible && line.start_ms"
-        class="button p-0.5 rounded-full text-xs h-5 w-5 bg-hoa-100 dark:bg-hoa-1500 text-hoa-800/70 dark:text-hoa-200/70 absolute -right-1.5 top-1/2 -translate-y-1/2 z-10"
+        class="button p-0.5 rounded-full text-xs h-5 w-5 absolute -right-1.5 top-1/2 -translate-y-1/2 z-10"
+        :class="
+          canForwardLine
+            ? 'bg-hoa-100 dark:bg-hoa-1500 text-hoa-800/70 dark:text-hoa-200/70'
+            : 'button-disabled'
+        "
+        :disabled="!canForwardLine"
         :title="forwardLineTitle"
         @click.stop="emit('forward-line', index)"
       >
@@ -104,7 +110,13 @@
       <div class="relative flex items-center">
         <button
           v-show="isLineControlsVisible && line.end_ms"
-          class="button p-0.5 rounded-full text-xs h-5 w-5 bg-neutral-200 dark:bg-neutral-700 text-neutral-600/70 dark:text-neutral-300/70 absolute -left-1.5 top-1/2 -translate-y-1/2 z-10"
+          class="button p-0.5 rounded-full text-xs h-5 w-5 absolute -left-1.5 top-1/2 -translate-y-1/2 z-10"
+          :class="
+            canRewindEnd
+              ? 'bg-neutral-200 dark:bg-neutral-700 text-neutral-600/70 dark:text-neutral-300/70'
+              : 'button-disabled'
+          "
+          :disabled="!canRewindEnd"
           :title="rewindEndTitle"
           @click.stop="emit('rewind-end', index)"
         >
@@ -177,6 +189,7 @@ import {
   syncedEditorShortcutBindings,
   withShortcutTitle,
 } from '@/composables/edit-lyrics-v2/shortcutRegistry.js'
+import { canNudgeLineEndEarlier, canNudgeLineStartLater } from '@/utils/line-timing.js'
 
 const props = defineProps({
   index: {
@@ -250,6 +263,8 @@ const emit = defineEmits([
 ])
 
 const canSyncEndToNext = computed(() => Number.isFinite(props.nextLineStartMs))
+const canForwardLine = computed(() => canNudgeLineStartLater(props.line))
+const canRewindEnd = computed(() => canNudgeLineEndEarlier(props.line))
 
 const rowElement = ref(null)
 

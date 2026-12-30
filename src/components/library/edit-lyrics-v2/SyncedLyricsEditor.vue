@@ -104,7 +104,9 @@
         <Rewind />
       </button>
       <button
-        class="button button-normal p-1 rounded-full text-xs h-6 w-6"
+        class="button p-1 rounded-full text-xs h-6 w-6"
+        :class="canBulkForward ? 'button-normal' : 'button-disabled'"
+        :disabled="!canBulkForward"
         title="Forward selected lines by 100ms"
         @click="handleBulkForward"
       >
@@ -143,6 +145,7 @@ import SyncedLyricsLineRow from '@/components/library/edit-lyrics-v2/SyncedLyric
 import SyncedWordTimingLane from '@/components/library/edit-lyrics-v2/SyncedWordTimingLane.vue'
 import { useEditLyricsV2SyncedInlineEditing } from '@/composables/edit-lyrics-v2/useEditLyricsV2SyncedInlineEditing.js'
 import { useEditLyricsV2SyncedInsertHover } from '@/composables/edit-lyrics-v2/useEditLyricsV2SyncedInsertHover.js'
+import { canNudgeLineStartLater } from '@/utils/line-timing.js'
 import { formatTimestampMs } from '@/utils/lyricsfile.js'
 
 const props = defineProps({
@@ -253,6 +256,10 @@ const selectedIndexSet = computed(() => new Set(props.selectedLineIndices))
 const hasMultiSelection = computed(() => props.selectedLineIndices.length >= 2)
 
 const isLineRowSelected = index => selectedIndexSet.value.has(index)
+
+const canBulkForward = computed(() =>
+  props.modelValue.some((line, index) => isLineRowSelected(index) && canNudgeLineStartLater(line))
+)
 
 const startDragSelection = (index, event) => {
   if (event.ctrlKey || event.metaKey) {
