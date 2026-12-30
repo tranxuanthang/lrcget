@@ -40,6 +40,16 @@ const moveLineStart = (line, timeMs) =>
 export const moveLineEnd = (line, timeMs) =>
   withTimes(line, [...getTimes(line).slice(0, -1), timeMs])
 
+// Keeps every word's length. Stops at 0, since a line can't start before the track.
+const shiftLine = (line, offsetMs) => {
+  const offset = Math.max(offsetMs, -line.start_ms)
+  return withTimes(
+    line,
+    getTimes(line).map(time => time + offset),
+    line.start_ms + offset
+  )
+}
+
 // Moves the first time later. A word that would get too short moves whole instead, and the next one
 // gives up the time. Returns null if no word has room, or if a word would move without `canPush`.
 const nudgeInward = (times, offsetMs, canPush) => {
@@ -80,6 +90,20 @@ export const nudgeLineEnd = (line, offsetMs, { canPush = true } = {}) => {
 export const canNudgeLineStartLater = line => nudgeLineStart(line, LINE_NUDGE_MS) !== null
 
 export const canNudgeLineEndEarlier = line => nudgeLineEnd(line, -LINE_NUDGE_MS) !== null
+
+// Syncs move the start or end alone while it stays inside the first or last word. Past that word,
+// the whole line shifts.
+export const syncLineStart = (line, timeMs) => {
+  const firstWordEndMs = getTimes(line)[1]
+  const isPastFirstWord = timeMs >= firstWordEndMs && timeMs > line.start_ms
+  return isPastFirstWord ? shiftLine(line, timeMs - line.start_ms) : moveLineStart(line, timeMs)
+}
+
+export const syncLineEnd = (line, timeMs) => {
+  const [lastWordStartMs, endMs] = getTimes(line).slice(-2)
+  const isBeforeLastWord = timeMs <= lastWordStartMs && timeMs < endMs && endMs !== Infinity
+  return isBeforeLastWord ? shiftLine(line, timeMs - endMs) : moveLineEnd(line, timeMs)
+}
 
 // Ends the line at `timeMs` without moving its start. Words that no longer fit are squeezed in
 // before the end, which lands slightly later if there isn't room for all of them.

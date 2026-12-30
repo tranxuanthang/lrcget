@@ -5,8 +5,11 @@ import {
   canNudgeLineStartLater,
   fitLineEnd,
   linkWordEnds,
+  moveLineEnd,
   nudgeLineEnd,
   nudgeLineStart,
+  syncLineEnd,
+  syncLineStart,
 } from './line-timing.js'
 
 // [1000, 500] from 10000 gives words at 10000 and 11000 in a line ending at 11500.
@@ -129,6 +132,52 @@ describe('outward nudges', () => {
   })
 })
 
+describe('syncs', () => {
+  it.each([
+    ['earlier', 9500, [9500, 11000, 12000, 13000]],
+    ['inside the first word', 10999, [10999, 11000, 12000, 13000]],
+    ['at the end of the first word', 11000, [11000, 12000, 13000, 14000]],
+    ['past the line end', 15000, [15000, 16000, 17000, 18000]],
+  ])('syncs the start %s', (_, timeMs, expected) => {
+    expect(timesOf(syncLineStart(threeWords(), timeMs))).toEqual(expected)
+  })
+
+  it.each([
+    ['later', 13500, [10000, 11000, 12000, 13500]],
+    ['inside the last word', 12001, [10000, 11000, 12000, 12001]],
+    ['at the start of the last word', 12000, [9000, 10000, 11000, 12000]],
+    ['before the line start', 9000, [6000, 7000, 8000, 9000]],
+  ])('syncs the end %s', (_, timeMs, expected) => {
+    expect(timesOf(syncLineEnd(threeWords(), timeMs))).toEqual(expected)
+  })
+
+  it('never shifts a line to before the track', () => {
+    expect(timesOf(syncLineEnd(timedLine([1000, 1000], 500), 1000))).toEqual([0, 1000, 2000])
+  })
+
+  it('treats a line without word timings as one word', () => {
+    const line = untimedLine(10000, 13000)
+    expect(syncLineStart(line, 12000)).toMatchObject({ start_ms: 12000, end_ms: 13000 })
+    expect(syncLineStart(line, 15000)).toMatchObject({ start_ms: 15000, end_ms: 18000 })
+    expect(syncLineEnd(line, 9000)).toMatchObject({ start_ms: 6000, end_ms: 9000 })
+  })
+
+  it('sets a missing start or end without touching the other one', () => {
+    expect(syncLineStart(untimedLine(undefined, 5000), 6000)).toMatchObject({
+      start_ms: 6000,
+      end_ms: 5000,
+    })
+    expect(syncLineStart(untimedLine(10000, undefined), 15000)).toMatchObject({
+      start_ms: 15000,
+      end_ms: undefined,
+    })
+    expect(syncLineEnd(untimedLine(undefined, undefined), 5000)).toMatchObject({
+      start_ms: undefined,
+      end_ms: 5000,
+    })
+  })
+})
+
 describe('fitLineEnd', () => {
   it.each([
     ['inside the last word', 12500, [10000, 11000, 12000, 12500]],
@@ -157,5 +206,11 @@ describe('fitLineEnd', () => {
       ],
     }
     expect(timesOf(fitLineEnd(line, 9650))).toEqual([7000, 9640, 9650])
+  })
+})
+
+describe('moveLineEnd', () => {
+  it('moves the last word end with the line end', () => {
+    expect(timesOf(moveLineEnd(threeWords(), 12500))).toEqual([10000, 11000, 12000, 12500])
   })
 })

@@ -122,6 +122,18 @@ describe('Enter', () => {
     expect(toast.warning).not.toHaveBeenCalled()
   })
 
+  it('leaves the old previous line alone when it moves past the next line', () => {
+    const { press, times } = openEditor(song(), 2)
+    press('Enter', { atMs: 21000 })
+
+    expect(times()).toEqual([
+      ['pq', 3000, 5000, 7000],
+      ['xy', 7000, 8500, 10000],
+      ['z', 20000, 21000],
+      ['abc', 21000, 22000, 23000, 24000],
+    ])
+  })
+
   it('handles the first line', () => {
     const { press, times } = openEditor(song(), 0)
     press('Enter', { atMs: 3100 })
@@ -130,6 +142,18 @@ describe('Enter', () => {
 })
 
 describe('other syncs', () => {
+  it('shifts the whole line when Space passes the first word', () => {
+    const { press, times } = openEditor([timedLine('abc', 10000, [1000, 1000, 1000])])
+    press(' ', { atMs: 11500 })
+    expect(times()).toEqual([['abc', 11500, 12500, 13500, 14500]])
+  })
+
+  it('shifts the whole line when Shift+Space lands before the last word', () => {
+    const { press, times } = openEditor([timedLine('abc', 10000, [1000, 1000, 1000])])
+    press(' ', { atMs: 11500, shiftKey: true })
+    expect(times()).toEqual([['abc', 8500, 9500, 10500, 11500]])
+  })
+
   it('squeezes in words when a line is ended at the next line start', () => {
     const lines = [timedLine('xy', 7000, [2800, 200]), untimedLine('z', 9700, 12000)]
     const { doc, times, toast } = openEditor(lines)

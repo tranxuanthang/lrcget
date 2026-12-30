@@ -4,8 +4,11 @@ import {
   LINE_NUDGE_MS,
   fitLineEnd,
   linkWordEnds,
+  moveLineEnd,
   nudgeLineEnd,
   nudgeLineStart,
+  syncLineEnd,
+  syncLineStart,
 } from '@/utils/line-timing.js'
 import {
   createSyncedLinesFromPlain,
@@ -15,52 +18,6 @@ import {
 } from '@/utils/lyricsfile.js'
 
 const createEmptySyncedLine = () => normalizeSyncedLine({})
-
-const MIN_WORD_DURATION_MS = 10
-
-// Moves word[0] with the line start; later word starts keep at least MIN_WORD_DURATION_MS apart.
-const setLineStartMs = (line, newStartMs) => {
-  if (!Array.isArray(line.words) || line.words.length === 0) {
-    return { ...line, start_ms: newStartMs }
-  }
-
-  const firstWord = line.words[0]
-  if (!Number.isFinite(firstWord?.start_ms)) {
-    return { ...line, start_ms: newStartMs }
-  }
-
-  const updatedWords = [...line.words]
-  updatedWords[0] = { ...firstWord, start_ms: newStartMs }
-
-  for (let i = 1; i < updatedWords.length; i++) {
-    const prevStart = updatedWords[i - 1].start_ms
-    const minStart = prevStart + MIN_WORD_DURATION_MS
-    const currentStart = updatedWords[i].start_ms
-    if (Number.isFinite(currentStart) && currentStart < minStart) {
-      updatedWords[i] = { ...updatedWords[i], start_ms: minStart }
-    }
-  }
-
-  return { ...line, start_ms: newStartMs, words: updatedWords }
-}
-
-// The last word's explicit end_ms follows the line end; implicit ends are derived by the lane.
-const setLineEndMs = (line, newEndMs) => {
-  if (!Array.isArray(line.words) || line.words.length === 0) {
-    return { ...line, end_ms: newEndMs }
-  }
-
-  const lastIdx = line.words.length - 1
-  const lastWord = line.words[lastIdx]
-  if (!Number.isFinite(lastWord?.end_ms)) {
-    return { ...line, end_ms: newEndMs }
-  }
-
-  const updatedWords = [...line.words]
-  updatedWords[lastIdx] = { ...lastWord, end_ms: newEndMs }
-
-  return { ...line, end_ms: newEndMs, words: updatedWords }
-}
 
 // Restores start_ms order after edits; lines without a finite start_ms keep their order at the end.
 const sortByStartMs = lines => {
@@ -362,7 +319,7 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
 
     applyLineMutation(lines =>
       lines.map((line, index) => {
-        if (index === lineIndex) return setLineStartMs(line, newStartMs)
+        if (index === lineIndex) return syncLineStart(line, newStartMs)
         if (index === prevLineIndex && shouldSetPrevEndMs) {
           return endLineAt(line, newStartMs, "the previous line's")
         }
@@ -404,7 +361,7 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
 
     const newEndMs = getProgressMs()
 
-    withUpdatedLine(lineIndex, line => setLineEndMs(line, newEndMs))
+    withUpdatedLine(lineIndex, line => syncLineEnd(line, newEndMs))
   }
 
   const syncPreviousLineEndToCurrentProgress = lineIndex => {
@@ -429,7 +386,7 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
 
     const newEndMs = Math.max(0, Math.round(endMs))
 
-    withUpdatedLine(lineIndex, line => setLineEndMs(line, newEndMs))
+    withUpdatedLine(lineIndex, line => moveLineEnd(line, newEndMs))
   }
 
   const updateLineText = (lineIndex, newText) => {

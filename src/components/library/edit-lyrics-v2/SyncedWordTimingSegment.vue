@@ -351,6 +351,7 @@ const isPlaying = computed(() => {
   return props.progressMs >= props.startMs && props.progressMs < props.endMs
 })
 
+// Only loaded files can have this; it clears once the timing is fixed.
 const hasStartAfterEndWarning = computed(() => {
   const startMs = props.word?.start_ms
   const endMs = props.word?.end_ms
