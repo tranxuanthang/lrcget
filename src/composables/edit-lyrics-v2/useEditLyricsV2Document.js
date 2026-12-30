@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { computed, ref, watch } from 'vue'
-import { linkWordEnds } from '@/utils/line-timing.js'
+import { LINE_NUDGE_MS, linkWordEnds, nudgeLineEnd, nudgeLineStart } from '@/utils/line-timing.js'
 import {
   createSyncedLinesFromPlain,
   normalizeSyncedLine,
@@ -284,23 +284,18 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     const idsToShift = lineIdsAt(indices)
     if (idsToShift.size === 0) return
 
+    // Lines with no room for the nudge stay put.
     applyLineMutation(lines =>
-      lines.map(line => {
-        if (!idsToShift.has(line.id)) return line
-        const currentStartMs = line?.start_ms
-        const baseStartMs = Number.isFinite(currentStartMs) ? currentStartMs : 0
-        const newStartMs = Math.max(0, Math.round(baseStartMs + offsetMs))
-        return setLineStartMs(line, newStartMs)
-      })
+      lines.map(line => (idsToShift.has(line.id) ? (nudgeLineStart(line, offsetMs) ?? line) : line))
     )
   }
 
   const bulkRewindLines = indices => {
-    bulkShiftLineTimestamps(indices, -100)
+    bulkShiftLineTimestamps(indices, -LINE_NUDGE_MS)
   }
 
   const bulkForwardLines = indices => {
-    bulkShiftLineTimestamps(indices, 100)
+    bulkShiftLineTimestamps(indices, LINE_NUDGE_MS)
   }
 
   const importSyncedLinesFromPlain = () => {
@@ -351,16 +346,10 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     )
   }
 
-  const shiftLineTimestampBy = (lineIndex, offsetMs) => {
-    if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= syncedLines.value.length) {
-      return
-    }
-
-    const currentStartMs = syncedLines.value[lineIndex]?.start_ms
-    const baseStartMs = Number.isFinite(currentStartMs) ? currentStartMs : 0
-    const newStartMs = Math.max(0, Math.round(baseStartMs + offsetMs))
-
-    withUpdatedLine(lineIndex, line => setLineStartMs(line, newStartMs))
+  const nudgeLine = (lineIndex, nudge) => {
+    const line = syncedLines.value[lineIndex]
+    const nudgedLine = line && nudge(line)
+    if (nudgedLine) withUpdatedLine(lineIndex, () => nudgedLine)
   }
 
   const updateLineWords = ({ lineIndex, words, lineStartMs }) => {
@@ -376,11 +365,11 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
   }
 
   const rewindLineBy100 = lineIndex => {
-    shiftLineTimestampBy(lineIndex, -100)
+    nudgeLine(lineIndex, line => nudgeLineStart(line, -LINE_NUDGE_MS))
   }
 
-  const forwardLineBy100 = lineIndex => {
-    shiftLineTimestampBy(lineIndex, 100)
+  const forwardLineBy100 = (lineIndex, options) => {
+    nudgeLine(lineIndex, line => nudgeLineStart(line, LINE_NUDGE_MS, options))
   }
 
   const syncEndToCurrentProgress = lineIndex => {
@@ -393,24 +382,12 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     withUpdatedLine(lineIndex, line => setLineEndMs(line, newEndMs))
   }
 
-  const shiftEndTimestampBy = (lineIndex, offsetMs) => {
-    if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= syncedLines.value.length) {
-      return
-    }
-
-    const currentEndMs = syncedLines.value[lineIndex]?.end_ms
-    const baseEndMs = Number.isFinite(currentEndMs) ? currentEndMs : 0
-    const newEndMs = Math.max(0, Math.round(baseEndMs + offsetMs))
-
-    withUpdatedLine(lineIndex, line => setLineEndMs(line, newEndMs))
-  }
-
-  const rewindEndBy100 = lineIndex => {
-    shiftEndTimestampBy(lineIndex, -100)
+  const rewindEndBy100 = (lineIndex, options) => {
+    nudgeLine(lineIndex, line => nudgeLineEnd(line, -LINE_NUDGE_MS, options))
   }
 
   const forwardEndBy100 = lineIndex => {
-    shiftEndTimestampBy(lineIndex, 100)
+    nudgeLine(lineIndex, line => nudgeLineEnd(line, LINE_NUDGE_MS))
   }
 
   // Set a line end to an explicit value (used for word-lane right-edge trim drag).

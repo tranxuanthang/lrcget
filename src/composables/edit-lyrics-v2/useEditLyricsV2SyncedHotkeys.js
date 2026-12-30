@@ -39,7 +39,7 @@ export function useEditLyricsV2SyncedHotkeys({
     }
   }
 
-  const runSyncedAction = actionId => {
+  const runSyncedAction = (actionId, event) => {
     switch (actionId) {
       case 'selectPreviousLine':
         selectSyncedLine(Math.max(0, selectedSyncedLineIndex.value - 1))
@@ -90,11 +90,12 @@ export function useEditLyricsV2SyncedHotkeys({
       case 'rewindLine':
         rewindLineBy100(selectedSyncedLineIndex.value)
         return
+      // A held key stops before it would push a word; separate presses still push.
       case 'forwardLine':
-        forwardLineBy100(selectedSyncedLineIndex.value)
+        forwardLineBy100(selectedSyncedLineIndex.value, { canPush: !event.repeat })
         return
       case 'rewindLineEnd':
-        rewindEndBy100(selectedSyncedLineIndex.value)
+        rewindEndBy100(selectedSyncedLineIndex.value, { canPush: !event.repeat })
         return
       case 'forwardLineEnd':
         forwardEndBy100(selectedSyncedLineIndex.value)
@@ -136,7 +137,7 @@ export function useEditLyricsV2SyncedHotkeys({
 
       event.preventDefault()
       clearSelectionIfNeeded()
-      runSyncedAction(binding.id)
+      runSyncedAction(binding.id, event)
       return
     }
   }

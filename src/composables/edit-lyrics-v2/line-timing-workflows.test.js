@@ -1,0 +1,137 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, ref } from 'vue'
+import { useEditLyricsV2Document } from './useEditLyricsV2Document.js'
+import { useEditLyricsV2SyncedHotkeys } from './useEditLyricsV2SyncedHotkeys.js'
+import { useEditLyricsV2WordBoundaryDrag } from './useEditLyricsV2WordBoundaryDrag.js'
+
+const keydownListeners = new Set()
+
+beforeEach(() => {
+  keydownListeners.clear()
+  vi.stubGlobal('HTMLElement', class {})
+  vi.stubGlobal('document', {
+    addEventListener: (_type, listener) => keydownListeners.add(listener),
+    removeEventListener: (_type, listener) => keydownListeners.delete(listener),
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+// One word per letter: timedLine('ab', 10000, [1000, 500]) ends at 11500.
+const timedLine = (text, startMs, lengths) => {
+  let timeMs = startMs
+  const words = lengths.map((length, index) => {
+    const word = { text: text[index], start_ms: timeMs, end_ms: timeMs + length }
+    timeMs += length
+    return word
+  })
+  return { text, start_ms: startMs, end_ms: timeMs, words }
+}
+
+// Wires the real document to the real key handlers.
+const openEditor = (lines, selectedIndex = 0) => {
+  const progress = ref(0)
+  const toast = { error: vi.fn(), warning: vi.fn() }
+  const doc = useEditLyricsV2Document({
+    audioSource: ref(null),
+    lyricsfile: ref(null),
+    trackId: ref(null),
+    progress,
+    toast,
+  })
+  doc.updateSyncedLines(lines)
+  doc.selectSyncedLine(selectedIndex)
+  doc.isDirty.value = false
+
+  useEditLyricsV2SyncedHotkeys({
+    ...doc,
+    activeTab: ref('synced'),
+    progressMs: computed(() => Math.round(progress.value * 1000)),
+    playLine: vi.fn(),
+    playLineAtOffset: vi.fn(),
+  }).bindSyncedHotkeys()
+
+  const press = (key, { atMs, shiftKey = false, repeat = false } = {}) => {
+    if (atMs !== undefined) progress.value = atMs / 1000
+    const modifiers = { shiftKey, ctrlKey: false, metaKey: false, altKey: false }
+    for (const listener of keydownListeners) {
+      listener({ key, repeat, ...modifiers, preventDefault() {} })
+    }
+  }
+
+  // Each line as its text, word starts (or line start) and line end.
+  const times = () =>
+    doc.syncedLines.value.map(({ text, start_ms, end_ms, words }) => [
+      text,
+      ...(words.length > 0 ? words.map(word => word.start_ms) : [start_ms]),
+      end_ms,
+    ])
+
+  const selectedText = () => doc.syncedLines.value[doc.selectedSyncedLineIndex.value].text
+
+  return { doc, toast, press, times, selectedText }
+}
+
+describe('nudges', () => {
+  it.each([
+    ['ArrowRight', false, [10900, 11000, 12000, 13000], [11000, 11100, 12000, 13000]],
+    ['ArrowLeft', true, [10000, 11000, 12000, 12100], [10000, 11000, 11900, 12000]],
+  ])('holding %s stops before it pushes a word', (key, shiftKey, held, pressedAgain) => {
+    const { press, times } = openEditor([timedLine('abc', 10000, [1000, 1000, 1000])])
+
+    press(key, { shiftKey })
+    for (let i = 0; i < 20; i++) press(key, { shiftKey, repeat: true })
+    expect(times()).toEqual([['abc', ...held]])
+
+    press(key, { shiftKey })
+    expect(times()).toEqual([['abc', ...pressedAgain]])
+  })
+
+  it('ignores a nudge that has no room', () => {
+    const { doc, press, times } = openEditor([timedLine('ab', 10000, [50, 50])])
+    press('ArrowRight')
+
+    expect(times()).toEqual([['ab', 10000, 10050, 10100]])
+    expect(doc.isDirty.value).toBe(false)
+  })
+
+  it('skips lines with no room in a bulk forward', () => {
+    const { doc, times } = openEditor([
+      timedLine('ab', 10000, [50, 50]),
+      timedLine('cd', 20000, [1000, 1000]),
+    ])
+    doc.bulkForwardLines([0, 1])
+
+    expect(times()).toEqual([
+      ['ab', 10000, 10050, 10100],
+      ['cd', 20100, 21000, 22000],
+    ])
+  })
+})
+
+describe('word edits', () => {
+  it('ends a merged word where the next word starts', () => {
+    const { doc } = openEditor([timedLine('abc', 10000, [1000, 1000, 1000])])
+    const line = computed(() => doc.syncedLines.value[0])
+    const drag = useEditLyricsV2WordBoundaryDrag({
+      isWordSyncAvailable: ref(true),
+      words: computed(() => line.value.words),
+      lineStartMs: computed(() => line.value.start_ms),
+      timelineStartMs: computed(() => line.value.start_ms),
+      timelineEndMs: computed(() => line.value.end_ms),
+      selectedLineIndex: doc.selectedSyncedLineIndex,
+      onUpdateWords: doc.updateLineWords,
+      onUpdateLineEnd: vi.fn(),
+      onWordTimingEdited: vi.fn(),
+    })
+    drag.selectBoundary(1)
+    drag.deleteSelectedBoundaries()
+
+    expect(line.value.words).toEqual([
+      { text: 'ab', start_ms: 10000, end_ms: 12000 },
+      { text: 'c', start_ms: 12000, end_ms: 13000 },
+    ])
+  })
+})
