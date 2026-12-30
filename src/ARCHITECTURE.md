@@ -116,7 +116,7 @@ Shared fields are `export_txt`, `export_lrc`, and `export_embedded`. `auto_expor
 - Instrumental mode: toggle via `PlainLyricsEmptyState.vue` / `SyncedLyricsEmptyState.vue`
 - Publish/export: handled by `useEditLyricsV2Publish.js` and `useEditLyricsV2Export.js`
 - Publish/flag write retries: on explicit 429/503, Rust retries up to 3 times with a fresh challenge/PoW token. The progress table shows `Retrying...` during the wait; the payload is never replayed with the same one-time token.
-- Synced lines: multi-line selection via drag and Ctrl/Cmd+click, with floating bulk rewind/forward/delete toolbar
+- Synced lines: multi-line selection via drag and Ctrl/Cmd+click, with floating toolbar to nudge their starts or delete them
 - Synced line nudge shortcuts: `Left`/`Right` adjust selected line start by `-/+100ms`; `Shift+Left`/`Shift+Right` adjust selected line end by `-/+100ms`
 - End timestamp visibility: in synced rows, the end timestamp pill stays visible even without hover when it differs from the next line's start timestamp (helps surface gaps/overlaps), and color-codes direction (`before` = gap, `after` = overlap)
 - Player bar: playback speed control (`0.5x`-`2.0x`)
@@ -124,9 +124,11 @@ Shared fields are `export_txt`, `export_lrc`, and `export_embedded`. `auto_expor
 - Word timing: multi-separator selection (Ctrl/Cmd+click + Shift+click), merge separators (`Delete`/`Backspace`), hover split preview snapped to grapheme boundaries, double-click split at cursor, and `Z` syncs selected separator then advances (last-word sync advances to next line)
 - Narrow segment hint: when a segment is too narrow to show text, a visible hint is rendered beneath it with the next word text
 - Boundary sync: can cascade adjacent boundaries so sync is not blocked by intervening separators, while staying within line bounds
-- Word boundaries: moving a word's start also sets the previous word's `end_ms`; segments whose start passes their end show a warning
+- Word boundaries: any line edit ends each word where the next starts, and the last at the line end
 - Reset behavior: clears persisted word timings and reloads default (non-persisted) segmentation
-- Line start/end edits: the first word's start and the last word's explicit `end_ms` move with the line; later word starts cascade forward to keep a minimum gap
+- Line nudges: inward nudges shorten the first/last word if it keeps a minimum length, else push it and shorten the nearest word with room; disabled when none has room
+- Line syncs: the start/end moves alone while inside the first/last word, else the whole line shifts
+- `Enter`: also ends the line before it (after re-sorting) at the new start. Words past that end are squeezed in before it, with a toast to re-sync them; `sync-end-to-next` does the same
 - Lane edges: the arrow buttons only nudge the line start/end outward on click and never start a drag; a drag-only `hoa-1500` handle just inside each arrow trims inward and draws over the arrow while dragged
 - Boundary drags commit at the release position: a release over an arrow keeps that position without clicking it, a release past the lane edge cancels the trim
 - Selection behavior: selecting a synced line starts at the second boundary by default
