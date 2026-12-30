@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { linkWordEnds } from '@/utils/line-timing.js'
 
 const DRAG_THRESHOLD = 3
 
@@ -19,23 +20,20 @@ export function useEditLyricsV2WordBoundaryDrag({
   const isDraggingBoundary = ref(false)
   const dragStartPos = ref(null)
 
-  const displayedWords = computed(() => {
-    const currentWords = words.value
+  const buildUpdatedWords = (rightWordIndex, startMs) =>
+    linkWordEnds(
+      words.value.map((word, index) =>
+        index === rightWordIndex ? { ...word, start_ms: startMs } : word
+      ),
+      timelineEndMs.value
+    )
 
+  const displayedWords = computed(() => {
     if (!dragState.value) {
-      return currentWords
+      return words.value
     }
 
-    return currentWords.map((word, index) => {
-      if (index !== dragState.value.rightWordIndex) {
-        return word
-      }
-
-      return {
-        ...word,
-        start_ms: dragState.value.currentStartMs,
-      }
-    })
+    return buildUpdatedWords(dragState.value.rightWordIndex, dragState.value.currentStartMs)
   })
 
   const boundaryIndexes = computed(() => {
@@ -45,28 +43,6 @@ export function useEditLyricsV2WordBoundaryDrag({
 
     return Array.from({ length: displayedWords.value.length }, (_, index) => index)
   })
-
-  const buildUpdatedWords = (rightWordIndex, startMs) => {
-    return words.value.map((word, index) => {
-      if (index === rightWordIndex) {
-        return {
-          ...word,
-          start_ms: startMs,
-        }
-      }
-
-      // Chain rule: boundary shared with previous word. Current word's own
-      // end_ms is intentionally not updated; overshoot surfaces a warning.
-      if (index === rightWordIndex - 1) {
-        return {
-          ...word,
-          end_ms: startMs,
-        }
-      }
-
-      return word
-    })
-  }
 
   const getBoundaryConstraint = rightWordIndex => {
     const currentWords = words.value
@@ -372,17 +348,10 @@ export function useEditLyricsV2WordBoundaryDrag({
     const hasChanges = nextStartValues.some((startMs, index) => startMs !== currentWords[index].start_ms)
 
     if (hasChanges) {
-      const updatedWords = currentWords.map((word, index) => {
-        const updated = { ...word, start_ms: nextStartValues[index] }
-        const nextIndex = index + 1
-        if (
-          nextIndex < boundaryCount &&
-          nextStartValues[nextIndex] !== currentWords[nextIndex].start_ms
-        ) {
-          updated.end_ms = nextStartValues[nextIndex]
-        }
-        return updated
-      })
+      const updatedWords = currentWords.map((word, index) => ({
+        ...word,
+        start_ms: nextStartValues[index],
+      }))
 
       onUpdateWords({
         lineIndex: selectedLineIndex.value,

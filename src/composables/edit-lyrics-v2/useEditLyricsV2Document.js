@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { computed, ref, watch } from 'vue'
+import { linkWordEnds } from '@/utils/line-timing.js'
 import {
   createSyncedLinesFromPlain,
   normalizeSyncedLine,
@@ -370,7 +371,7 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     withUpdatedLine(lineIndex, line => ({
       ...line,
       ...(nextLineStartMs === null ? {} : { start_ms: nextLineStartMs }),
-      words,
+      words: words && linkWordEnds(words, line.end_ms),
     }))
   }
 
