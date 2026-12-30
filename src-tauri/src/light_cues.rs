@@ -88,6 +88,16 @@ pub fn load(app: &AppHandle, artist: &str, title: &str) -> Result<Option<String>
         .map_err(|err| format!("Failed to read {}: {err}", path.display()))
 }
 
+/// Whether the song has a cue file with at least one section.
+pub fn has_cues(app: &AppHandle, artist: &str, title: &str) -> bool {
+    load(app, artist, title)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.get("sections")?.as_array().map(|s| !s.is_empty()))
+        .unwrap_or(false)
+}
+
 /// Writes the cue file (pretty-printed) and returns its path.
 pub fn save(app: &AppHandle, artist: &str, title: &str, content: &str) -> Result<String, String> {
     let value: serde_json::Value =

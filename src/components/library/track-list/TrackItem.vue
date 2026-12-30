@@ -95,8 +95,13 @@
         <button class="track-button" @click="openEditLyricsV2(track)">
           <PlaylistEdit />
         </button>
-        <button class="track-button" title="Light cues" @click="editLightCues(track)">
-          <LightbulbOnOutline />
+        <button
+          class="track-button"
+          :title="hasLightCues ? 'Edit light cues' : 'Add light cues'"
+          @click="editLightCues(track)"
+        >
+          <LightbulbOn v-if="hasLightCues" />
+          <LightbulbOnOutline v-else />
         </button>
       </div>
     </div>
@@ -108,12 +113,14 @@ import Play from '~icons/mdi/play'
 import Pause from '~icons/mdi/pause'
 import TextSearch from '~icons/mdi/text-search'
 import PlaylistEdit from '~icons/mdi/playlist-edit'
+import LightbulbOn from '~icons/mdi/lightbulb-on'
 import LightbulbOnOutline from '~icons/mdi/lightbulb-on-outline'
 import Replay from '~icons/mdi/replay'
 import { humanDuration } from '../../../utils/human-duration.js'
 import { useSearchLyrics } from '../../../composables/search-lyrics.js'
 import { useEditLyricsV2 } from '../../../composables/edit-lyrics-v2.js'
 import { useEditLightCues } from '@/composables/edit-light-cues.js'
+import { lightCuesVersion } from '@/composables/light-cue-status.js'
 import Equalizer from '@/components/icons/Equalizer.vue'
 import { parseLyricsfile } from '@/utils/lyricsfile.js'
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
@@ -142,6 +149,7 @@ const { editLyricsV2, editingAudioSource } = useEditLyricsV2()
 const { editLightCues } = useEditLightCues()
 const props = defineProps(['trackId', 'isShowTrackNumber'])
 const track = ref(null)
+const hasLightCues = ref(false)
 
 const isPlaying = computed(() => {
   return playingTrack.value && track.value && playingTrack.value.id === track.value.id
@@ -199,6 +207,18 @@ watch(
     }
   }
 )
+
+watch([track, lightCuesVersion], async ([current], [previous]) => {
+  // The row may be reused for another song: don't show the old one's state
+  if (current?.id !== previous?.id) hasLightCues.value = false
+  if (!current) return
+  const version = lightCuesVersion.value
+  const result = await invoke('has_light_cues', {
+    artist: current.artist_name,
+    title: current.title,
+  })
+  if (track.value === current && lightCuesVersion.value === version) hasLightCues.value = result
+})
 
 onMounted(async () => {
   await loadTrack(props.trackId)

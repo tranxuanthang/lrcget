@@ -280,6 +280,7 @@ import { open, ask } from '@tauri-apps/plugin-dialog'
 import { useToast } from 'vue-toastification'
 import BaseModal from '@/components/common/BaseModal.vue'
 import EditLyricsV2PlayerBar from '@/components/library/edit-lyrics-v2/EditLyricsV2PlayerBar.vue'
+import { notifyLightCuesChanged } from '@/composables/light-cue-status.js'
 import CueBeatLane from '@/components/library/light-cues/CueBeatLane.vue'
 import CueRecorder from '@/components/library/light-cues/CueRecorder.vue'
 import CueSectionRow from '@/components/library/light-cues/CueSectionRow.vue'
@@ -1644,6 +1645,7 @@ const chooseFolder = async () => {
   })
   if (!chosen) return
   await invoke('set_light_cues_folder', { folder: chosen })
+  notifyLightCuesChanged()
   if (dirty.value || sections.value.length || recorded.value.length) {
     folder.value = chosen // keep what's being edited
   } else {
@@ -1690,6 +1692,7 @@ const save = async () => {
       content: JSON.stringify(data),
     })
     dirty.value = false
+    notifyLightCuesChanged()
     toast.success(`Saved ${path}`)
   } catch (error) {
     toast.error(String(error))

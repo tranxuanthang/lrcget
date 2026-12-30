@@ -1695,6 +1695,11 @@ fn load_light_cues(
     light_cues::load(&app_handle, &artist, &title)
 }
 
+#[tauri::command(async)]
+fn has_light_cues(artist: String, title: String, app_handle: AppHandle) -> bool {
+    light_cues::has_cues(&app_handle, &artist, &title)
+}
+
 #[tauri::command]
 fn save_light_cues(
     artist: String,
@@ -1853,6 +1858,7 @@ async fn main() {
             get_light_cues_folder,
             set_light_cues_folder,
             load_light_cues,
+            has_light_cues,
             save_light_cues,
             generate_cue_beats,
             match_cue_beats,
