@@ -1,6 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
 import { computed, ref, watch } from 'vue'
-import { LINE_NUDGE_MS, linkWordEnds, nudgeLineEnd, nudgeLineStart } from '@/utils/line-timing.js'
+import {
+  LINE_NUDGE_MS,
+  fitLineEnd,
+  linkWordEnds,
+  nudgeLineEnd,
+  nudgeLineStart,
+} from '@/utils/line-timing.js'
 import {
   createSyncedLinesFromPlain,
   normalizeSyncedLine,
@@ -236,7 +242,7 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
       return
     }
 
-    withUpdatedLine(lineIndex, line => setLineEndMs(line, nextLine.start_ms))
+    withUpdatedLine(lineIndex, line => endLineAt(line, nextLine.start_ms, "this line's"))
   }
 
   const deleteSyncedLine = lineIndex => {
@@ -325,22 +331,41 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     }))
   }
 
+  const getProgressMs = () => Math.max(0, Math.round(progress.value * 1000))
+
+  // Ends a line where the next one starts, and says so if that squeezed its last words.
+  const endLineAt = (line, timeMs, owner) => {
+    const endedLine = fitLineEnd(line, timeMs)
+    const didWordsMove = endedLine.words?.some(
+      (word, index) => word.start_ms !== line.words[index].start_ms
+    )
+    if (didWordsMove) {
+      toast.warning(`The sync moved ${owner} last words to fit its new end. Sync them again.`)
+    }
+
+    return endedLine
+  }
+
   const syncLineToCurrentProgress = lineIndex => {
     if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= syncedLines.value.length) {
       return
     }
 
-    const newStartMs = Math.max(0, Math.round(progress.value * 1000))
+    const newStartMs = getProgressMs()
 
-    // Update the current line's start_ms and optionally set previous line's end_ms
+    // Also give the previous line an end if it has none, unless this line moves past a neighbor.
     const prevLineIndex = lineIndex - 1
-    const shouldSetPrevEndMs =
-      prevLineIndex >= 0 && !Number.isFinite(syncedLines.value[prevLineIndex]?.end_ms)
+    const prevLine = syncedLines.value[prevLineIndex]
+    const nextLine = syncedLines.value[lineIndex + 1]
+    const isPassingNeighbor = prevLine?.start_ms >= newStartMs || nextLine?.start_ms < newStartMs
+    const shouldSetPrevEndMs = prevLine && !Number.isFinite(prevLine.end_ms) && !isPassingNeighbor
 
     applyLineMutation(lines =>
       lines.map((line, index) => {
         if (index === lineIndex) return setLineStartMs(line, newStartMs)
-        if (index === prevLineIndex && shouldSetPrevEndMs) return { ...line, end_ms: newStartMs }
+        if (index === prevLineIndex && shouldSetPrevEndMs) {
+          return endLineAt(line, newStartMs, "the previous line's")
+        }
         return line
       })
     )
@@ -377,9 +402,15 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
       return
     }
 
-    const newEndMs = Math.max(0, Math.round(progress.value * 1000))
+    const newEndMs = getProgressMs()
 
     withUpdatedLine(lineIndex, line => setLineEndMs(line, newEndMs))
+  }
+
+  const syncPreviousLineEndToCurrentProgress = lineIndex => {
+    const newEndMs = getProgressMs()
+
+    withUpdatedLine(lineIndex - 1, line => endLineAt(line, newEndMs, "the previous line's"))
   }
 
   const rewindEndBy100 = (lineIndex, options) => {
@@ -554,6 +585,7 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     rewindLineBy100,
     forwardLineBy100,
     syncEndToCurrentProgress,
+    syncPreviousLineEndToCurrentProgress,
     rewindEndBy100,
     forwardEndBy100,
     setLineEndMsTo,

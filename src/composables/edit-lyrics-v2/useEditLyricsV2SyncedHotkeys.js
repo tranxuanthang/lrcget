@@ -12,6 +12,7 @@ export function useEditLyricsV2SyncedHotkeys({
   clearSyncedLineSelection,
   syncLineToCurrentProgress,
   syncEndToCurrentProgress,
+  syncPreviousLineEndToCurrentProgress,
   deleteSyncedLine,
   rewindLineBy100,
   forwardLineBy100,
@@ -70,14 +71,9 @@ export function useEditLyricsV2SyncedHotkeys({
         return
       }
       case 'syncLineAndAdvance': {
-        const currentLineIndex = selectedSyncedLineIndex.value
-        syncLineToCurrentProgress(currentLineIndex)
-
-        const previousLineIndex = currentLineIndex - 1
-        if (previousLineIndex >= 0) {
-          syncEndToCurrentProgress(previousLineIndex)
-        }
-
+        syncLineToCurrentProgress(selectedSyncedLineIndex.value)
+        // The start sync can re-sort the lines, so read the selected index again.
+        syncPreviousLineEndToCurrentProgress(selectedSyncedLineIndex.value)
         selectSyncedLine(Math.min(syncedLines.value.length - 1, selectedSyncedLineIndex.value + 1))
         return
       }

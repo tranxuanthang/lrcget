@@ -2,7 +2,7 @@
 
 export const LINE_NUDGE_MS = 100
 
-// Inward nudges never shorten a word below this; shorter words keep their length.
+// Nudges and squeezes never shorten a word below this; shorter words keep their length.
 const MIN_WORD_DURATION_MS = 10
 
 // Ends each word where the next one starts, and the last word at the line end.
@@ -80,3 +80,21 @@ export const nudgeLineEnd = (line, offsetMs, { canPush = true } = {}) => {
 export const canNudgeLineStartLater = line => nudgeLineStart(line, LINE_NUDGE_MS) !== null
 
 export const canNudgeLineEndEarlier = line => nudgeLineEnd(line, -LINE_NUDGE_MS) !== null
+
+// Ends the line at `timeMs` without moving its start. Words that no longer fit are squeezed in
+// before the end, which lands slightly later if there isn't room for all of them.
+export const fitLineEnd = (line, timeMs) => {
+  const times = getTimes(line)
+  const last = times.length - 1
+  const minLengths = times.slice(1).map((time, index) => {
+    const length = time - times[index]
+    return length > 0 ? Math.min(length, MIN_WORD_DURATION_MS) : MIN_WORD_DURATION_MS
+  })
+
+  times[last] = Math.max(timeMs, times[0] + minLengths.reduce((total, length) => total + length, 0))
+  for (let i = last - 1; i > 0; i--) {
+    times[i] = Math.min(times[i], times[i + 1] - minLengths[i])
+  }
+
+  return withTimes(line, times)
+}

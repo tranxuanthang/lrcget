@@ -30,6 +30,8 @@ const timedLine = (text, startMs, lengths) => {
   return { text, start_ms: startMs, end_ms: timeMs, words }
 }
 
+const untimedLine = (text, start_ms, end_ms) => ({ text, start_ms, end_ms, words: [] })
+
 // Wires the real document to the real key handlers.
 const openEditor = (lines, selectedIndex = 0) => {
   const progress = ref(0)
@@ -73,6 +75,88 @@ const openEditor = (lines, selectedIndex = 0) => {
 
   return { doc, toast, press, times, selectedText }
 }
+
+describe('Enter', () => {
+  const song = () => [
+    timedLine('pq', 3000, [2000, 2000]),
+    timedLine('xy', 7000, [1500, 1500]),
+    timedLine('abc', 10000, [1000, 1000, 1000]),
+    untimedLine('z', 20000, 23000),
+  ]
+
+  it('ends the previous line at the new start and moves on', () => {
+    const { press, times, toast, selectedText } = openEditor(song(), 2)
+    press('Enter', { atMs: 9500 })
+
+    expect(times().slice(1, 3)).toEqual([
+      ['xy', 7000, 8500, 9500],
+      ['abc', 9500, 11000, 12000, 13000],
+    ])
+    expect(selectedText()).toBe('z')
+    expect(toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('squeezes in words that would start after the previous line ends, and says so', () => {
+    const { press, times, toast } = openEditor(song(), 2)
+    press('Enter', { atMs: 8200 })
+
+    expect(times().slice(1, 3)).toEqual([
+      ['xy', 7000, 8190, 8200],
+      ['abc', 8200, 11000, 12000, 13000],
+    ])
+    expect(toast.warning).toHaveBeenCalledTimes(1)
+    expect(toast.warning.mock.calls[0][0]).toContain("the previous line's last words")
+  })
+
+  it('ends the line now above it when it moves in front of the previous line', () => {
+    const { press, times, toast, selectedText } = openEditor(song(), 2)
+    press('Enter', { atMs: 6000 })
+
+    expect(times()).toEqual([
+      ['pq', 3000, 5000, 6000],
+      ['abc', 6000, 11000, 12000, 13000],
+      ['xy', 7000, 8500, 10000],
+      ['z', 20000, 23000],
+    ])
+    expect(selectedText()).toBe('xy')
+    expect(toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('handles the first line', () => {
+    const { press, times } = openEditor(song(), 0)
+    press('Enter', { atMs: 3100 })
+    expect(times()[0]).toEqual(['pq', 3100, 5000, 7000])
+  })
+})
+
+describe('other syncs', () => {
+  it('squeezes in words when a line is ended at the next line start', () => {
+    const lines = [timedLine('xy', 7000, [2800, 200]), untimedLine('z', 9700, 12000)]
+    const { doc, times, toast } = openEditor(lines)
+    doc.syncEndToNextLineStart(0)
+
+    expect(times()[0]).toEqual(['xy', 7000, 9690, 9700])
+    expect(toast.warning.mock.calls[0][0]).toContain("this line's last words")
+  })
+
+  it('gives a previous line without an end one, unless the synced line moves past it', () => {
+    const lines = () => [untimedLine('a', 5000), untimedLine('b')]
+
+    const following = openEditor(lines(), 1)
+    following.press(' ', { atMs: 8000 })
+    expect(following.times()).toEqual([
+      ['a', 5000, 8000],
+      ['b', 8000, undefined],
+    ])
+
+    const passing = openEditor(lines(), 1)
+    passing.press(' ', { atMs: 4000 })
+    expect(passing.times()).toEqual([
+      ['b', 4000, undefined],
+      ['a', 5000, undefined],
+    ])
+  })
+})
 
 describe('nudges', () => {
   it.each([

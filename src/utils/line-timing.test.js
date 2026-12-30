@@ -3,6 +3,7 @@ import {
   LINE_NUDGE_MS,
   canNudgeLineEndEarlier,
   canNudgeLineStartLater,
+  fitLineEnd,
   linkWordEnds,
   nudgeLineEnd,
   nudgeLineStart,
@@ -125,5 +126,36 @@ describe('outward nudges', () => {
 
   it('stops at the start of the track', () => {
     expect(timesOf(nudgeLineStart(timedLine([1000], 50), -100))).toEqual([0, 1050])
+  })
+})
+
+describe('fitLineEnd', () => {
+  it.each([
+    ['inside the last word', 12500, [10000, 11000, 12000, 12500]],
+    ['before the last word', 11500, [10000, 11000, 11490, 11500]],
+    ['before several words', 10500, [10000, 10480, 10490, 10500]],
+    ['without room for every word', 10005, [10000, 10010, 10020, 10030]],
+    ['later than the current end', 13500, [10000, 11000, 12000, 13500]],
+  ])('ends the line %s', (_, timeMs, expected) => {
+    expect(timesOf(fitLineEnd(threeWords(), timeMs))).toEqual(expected)
+  })
+
+  it('keeps the length of words that are already shorter than 10 ms', () => {
+    expect(timesOf(fitLineEnd(timedLine([1000, 5, 5]), 10500))).toEqual([
+      10000, 10490, 10495, 10500,
+    ])
+  })
+
+  it('brings back a last word that was saved after its line end', () => {
+    const line = {
+      text: 'xy',
+      start_ms: 7000,
+      end_ms: 9700,
+      words: [
+        { text: 'x', start_ms: 7000, end_ms: 9800 },
+        { text: 'y', start_ms: 9800, end_ms: 9700 },
+      ],
+    }
+    expect(timesOf(fitLineEnd(line, 9650))).toEqual([7000, 9640, 9650])
   })
 })
