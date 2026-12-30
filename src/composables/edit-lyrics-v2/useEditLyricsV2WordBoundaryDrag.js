@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { linkWordEnds } from '@/utils/line-timing.js'
 
 const DRAG_THRESHOLD = 3
 
@@ -10,6 +11,7 @@ export function useEditLyricsV2WordBoundaryDrag({
   timelineEndMs,
   selectedLineIndex,
   onUpdateWords,
+  onUpdateLineEnd,
   onWordTimingEdited,
 }) {
   const dragState = ref(null)
@@ -18,23 +20,20 @@ export function useEditLyricsV2WordBoundaryDrag({
   const isDraggingBoundary = ref(false)
   const dragStartPos = ref(null)
 
-  const displayedWords = computed(() => {
-    const currentWords = words.value
+  const buildUpdatedWords = (rightWordIndex, startMs) =>
+    linkWordEnds(
+      words.value.map((word, index) =>
+        index === rightWordIndex ? { ...word, start_ms: startMs } : word
+      ),
+      timelineEndMs.value
+    )
 
+  const displayedWords = computed(() => {
     if (!dragState.value) {
-      return currentWords
+      return words.value
     }
 
-    return currentWords.map((word, index) => {
-      if (index !== dragState.value.rightWordIndex) {
-        return word
-      }
-
-      return {
-        ...word,
-        start_ms: dragState.value.currentStartMs,
-      }
-    })
+    return buildUpdatedWords(dragState.value.rightWordIndex, dragState.value.currentStartMs)
   })
 
   const boundaryIndexes = computed(() => {
@@ -45,22 +44,15 @@ export function useEditLyricsV2WordBoundaryDrag({
     return Array.from({ length: displayedWords.value.length }, (_, index) => index)
   })
 
-  const buildUpdatedWords = (rightWordIndex, startMs) => {
-    return words.value.map((word, index) => {
-      if (index !== rightWordIndex) {
-        return word
-      }
-
-      return {
-        ...word,
-        start_ms: startMs,
-      }
-    })
-  }
-
   const getBoundaryConstraint = rightWordIndex => {
     const currentWords = words.value
     const nextStartMs = currentWords[rightWordIndex + 1]?.start_ms
+
+    // Boundary words.length is the line end, which drags can only trim inward.
+    if (rightWordIndex === currentWords.length) {
+      const minStartMs = (currentWords[rightWordIndex - 1]?.start_ms ?? timelineStartMs.value) + 1
+      return { minStartMs, maxStartMs: Math.max(minStartMs, timelineEndMs.value) }
+    }
 
     if (rightWordIndex === 0) {
       const minStartMs = Number.isFinite(timelineStartMs.value) ? timelineStartMs.value : 0
@@ -107,6 +99,12 @@ export function useEditLyricsV2WordBoundaryDrag({
   const commitBoundary = ({ rightWordIndex, startMs, initialStartMs, shouldReplay }) => {
     if (startMs === initialStartMs) {
       return false
+    }
+
+    // Trimming the line end doesn't replay the line, matching the row's end nudges.
+    if (rightWordIndex === words.value.length) {
+      onUpdateLineEnd({ lineIndex: selectedLineIndex.value, endMs: startMs })
+      return true
     }
 
     const updatedWords = buildUpdatedWords(rightWordIndex, startMs)
@@ -166,8 +164,13 @@ export function useEditLyricsV2WordBoundaryDrag({
     updateDragPosition(event.clientX, dragStartPos.value.clientXToTime)
   }
 
-  const handlePointerUp = () => {
+  const handlePointerUp = event => {
     if (dragState.value) {
+      // Commit where the button was released; a pointercancel keeps the last preview.
+      if (event?.type === 'pointerup') {
+        updateDragPosition(event.clientX, dragStartPos.value.clientXToTime)
+      }
+
       commitBoundary({
         rightWordIndex: dragState.value.rightWordIndex,
         startMs: dragState.value.currentStartMs,
@@ -229,7 +232,7 @@ export function useEditLyricsV2WordBoundaryDrag({
     event.preventDefault()
     event.stopPropagation()
 
-    if (!isWordSyncAvailable.value || rightWordIndex < 0 || rightWordIndex >= words.value.length) {
+    if (!isWordSyncAvailable.value || rightWordIndex < 0 || rightWordIndex > words.value.length) {
       return
     }
 
@@ -238,7 +241,10 @@ export function useEditLyricsV2WordBoundaryDrag({
       x: event.clientX,
       y: event.clientY,
       rightWordIndex,
-      initialStartMs: words.value[rightWordIndex].start_ms,
+      initialStartMs:
+        rightWordIndex === words.value.length
+          ? timelineEndMs.value
+          : words.value[rightWordIndex].start_ms,
       clientXToTime,
     }
 
