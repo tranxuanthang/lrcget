@@ -26,6 +26,7 @@
       :model-value="playbackSpeed"
       @update:model-value="emit('set-playback-speed', $event)"
     />
+    <slot />
   </div>
 </template>
 

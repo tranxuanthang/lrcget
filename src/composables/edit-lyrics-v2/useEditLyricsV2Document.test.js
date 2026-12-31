@@ -321,3 +321,31 @@ describe('updateLineText', () => {
     ])
   })
 })
+
+describe('word sync', () => {
+  it('is only on when the song says so, and is saved', async () => {
+    const content = [
+      'version: "1.0"',
+      'metadata:',
+      '  title: x',
+      '  word_sync: false',
+      '  progress_color: "#fff"',
+      'lines:',
+      '  - text: Hey',
+      '    start_ms: 330',
+      '    end_ms: 900',
+    ].join('\n')
+    const document = await createDocument({ lyricsfileContent: content })
+    document.initializeLyrics()
+    expect([document.wordSync.value, document.isDirty.value]).toEqual([false, false])
+    document.setWordSync(true)
+    expect([document.wordSync.value, document.isDirty.value]).toEqual([true, true])
+    expect(document.serializedLyricsfile.value).toMatch(/^  word_sync: true$/m)
+    expect(document.serializedLyricsfile.value).toMatch(/^  progress_color: "#fff"$/m)
+
+    const empty = await createDocument()
+    expect(empty.wordSync.value).toBe(false)
+    empty.setWordSync(true)
+    expect(empty.serializedLyricsfile.value).toMatch(/^  word_sync: true$/m)
+  })
+})

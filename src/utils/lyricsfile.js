@@ -1,4 +1,5 @@
 import YAML from 'yaml'
+import { fitSyllables } from './wordSyllables.js'
 
 export const LYRICSFILE_VERSION = '1.0'
 export const INSTRUMENTAL_LRC = '[au: instrumental]'
@@ -95,11 +96,48 @@ const cloneWords = words => {
     return []
   }
 
-  return words.map(word => ({
-    text: typeof word?.text === 'string' ? word.text : '',
-    start_ms: Number.isFinite(word?.start_ms) ? Math.max(0, Math.round(word.start_ms)) : undefined,
-    end_ms: Number.isFinite(word?.end_ms) ? Math.max(0, Math.round(word.end_ms)) : undefined,
-  }))
+  return words.map(word =>
+    fitSyllables({
+      text: typeof word?.text === 'string' ? word.text : '',
+      start_ms: Number.isFinite(word?.start_ms)
+        ? Math.max(0, Math.round(word.start_ms))
+        : undefined,
+      end_ms: Number.isFinite(word?.end_ms) ? Math.max(0, Math.round(word.end_ms)) : undefined,
+      syllables: word?.syllables,
+    })
+  )
+}
+
+// Fields other programs keep in the YAML (tuna-lyrics: progress_color, emoji_images,
+// translations, word_sync). Saving must not lose them; publishing leaves them out.
+const METADATA_KEYS = [
+  'title',
+  'artist',
+  'album',
+  'duration_ms',
+  'offset_ms',
+  'language',
+  'instrumental',
+]
+const LINE_KEYS = ['id', 'text', 'words', 'start_ms', 'end_ms']
+const WORD_KEYS = ['text', 'start_ms', 'end_ms'] // not the syllables, which are only ours
+
+const extrasOf = (object, known) =>
+  Object.fromEntries(Object.entries(object || {}).filter(([key]) => !known.includes(key)))
+
+export const withoutLyricsfileExtras = content => {
+  const document = YAML.parse(content)
+  const only = (object, known) =>
+    Object.fromEntries(Object.entries(object).filter(([key]) => known.includes(key)))
+  document.metadata = only(document.metadata || {}, METADATA_KEYS)
+  if (Array.isArray(document.lines)) {
+    document.lines = document.lines.map(line => {
+      const own = only(line, LINE_KEYS)
+      if (Array.isArray(own.words)) own.words = own.words.map(word => only(word || {}, WORD_KEYS))
+      return own
+    })
+  }
+  return YAML.stringify(document)
 }
 
 export const normalizeSyncedLine = (line, fallbackText = '') => {
@@ -108,6 +146,7 @@ export const normalizeSyncedLine = (line, fallbackText = '') => {
   const text = typeof line?.text === 'string' ? line.text : textFromWords || fallbackText
 
   const normalizedLine = {
+    ...extrasOf(line, LINE_KEYS),
     id: Number.isFinite(line?.id) ? line.id : nextLineId(),
     text,
     words,
@@ -338,6 +377,8 @@ export const serializeLyricsfile = ({
   if (normalizeNonEmpty(baseMetadata.language)) {
     metadata.language = baseMetadata.language
   }
+
+  Object.assign(metadata, extrasOf(baseMetadata, METADATA_KEYS))
 
   const persistableLines =
     lines.length > 0

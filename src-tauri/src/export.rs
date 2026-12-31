@@ -86,7 +86,11 @@ pub fn write_lyricsfile_sidecar(
     lyricsfile: &str,
 ) -> Result<PathBuf, ExportError> {
     let yaml_path = build_sidecar_path(track_path, "yaml")?;
-    write(&yaml_path, lyricsfile).map_err(|e| ExportError::WriteError(e.to_string()))?;
+    // Never half a file, for the programs that read it
+    let part = build_sidecar_path(track_path, "yaml.part")?;
+    write(&part, lyricsfile)
+        .and_then(|_| std::fs::rename(&part, &yaml_path))
+        .map_err(|e| ExportError::WriteError(e.to_string()))?;
     Ok(yaml_path)
 }
 

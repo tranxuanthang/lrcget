@@ -115,6 +115,28 @@ impl Player {
         Ok(())
     }
 
+    /// Leaves the track paused at `position`, to start exactly there with `resume`. After a seek,
+    /// some of the sound that was already decoded is still heard first; here it's loaded again.
+    pub fn cue(&mut self, position: f64) -> Result<()> {
+        let Some(track) = &self.track else { return Ok(()) };
+        let now = Tween { duration: std::time::Duration::ZERO, ..Default::default() };
+        let position = position.clamp(0.0, self.duration.max(0.0));
+        let sound_data = StreamingSoundData::from_file(&track.file_path)?
+            .start_position(position)
+            .volume(Self::volume_as_decibels(self.volume))
+            .playback_rate(self.playback_speed);
+        if let Some(mut old) = self.sound_handle.take() {
+            old.stop(now);
+        }
+        let mut sound_handle = self.manager.play(sound_data)?;
+        sound_handle.pause(now);
+        self.sound_handle = Some(sound_handle);
+        self.sought = None;
+        self.status = PlayerStatus::Paused;
+        self.progress = position;
+        Ok(())
+    }
+
     pub fn resume(&mut self) {
         if let Some(ref mut sound_handle) = self.sound_handle {
             sound_handle.resume(Tween::default());

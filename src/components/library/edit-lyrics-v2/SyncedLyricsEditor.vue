@@ -364,6 +364,8 @@ const handleDocumentMouseUp = () => {
 
 onMounted(() => {
   document.addEventListener('mouseup', handleDocumentMouseUp)
+  // the selected line, maybe chosen in another tab, in the middle; once everything has its size
+  requestAnimationFrame(() => scrollLineIntoView(props.selectedLineIndex, 'center'))
 })
 
 onUnmounted(() => {
@@ -428,7 +430,7 @@ const {
   handleLineCountChange: handleInsertHoverLineCountChange,
 } = useEditLyricsV2SyncedInsertHover({ modelValue })
 
-const scrollLineIntoView = index => {
+const scrollLineIntoView = (index, block = 'nearest') => {
   if (!Number.isInteger(index) || index < 0) {
     return
   }
@@ -443,7 +445,7 @@ const scrollLineIntoView = index => {
   }
 
   lineRowElement.scrollIntoView({
-    block: 'nearest',
+    block,
     inline: 'nearest',
   })
 }

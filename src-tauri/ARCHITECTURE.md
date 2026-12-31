@@ -29,6 +29,7 @@ src-tauri/
 │   ├── library.rs           # High-level library API
 │   ├── decoder.rs           # Symphonia-based audio slice decoder (mono f32)
 │   ├── vocal_stem.rs        # Demucs vocal-stem lookup/separation for the V2 editor
+│   ├── singing.rs           # Microphone takes and the times of their lines
 │   ├── cue_align.rs         # Beats marked by hand vs. the stems: suggested type, exact times
 │   ├── cue_preview.rs       # Live UDP preview of the light-cue editor on HyperHDR
 │   ├── waveform.rs          # Colored waveform of the light-cue editor
@@ -110,6 +111,8 @@ trait ServiceAccess {
 - Backfilled from existing normalized `*_lower` columns.
 
 **Migration v17:** Added `auto_export_enabled` (false), `export_lrc` (true), `export_txt` (false), and `export_embedded` (false) to `config_data`. Shared Download/Export defaults persist through a scoped update, without resetting library data. Ordinary `set_config` leaves these fields untouched.
+
+**Migration v19:** Added `use_yaml_lyrics` BOOLEAN column to `config_data` (default `FALSE`). When on (`yaml_lyrics.rs`), the `{song}.yaml` beside each audio file is the song's lyrics and `lyricsfiles` is only a copy for filters, search and exports: `refresh_yaml_lyrics()` (start, window focus, end of a scan) and `get_track` bring in the files that changed and emit `reload-track-id` and `yaml-lyrics-changed`; saving and downloading write the YAML first. `set_use_yaml_lyrics(enabled)` keeps the database lyrics it replaces in `{app data}/lyrics replaced by YAML`. A YAML that can't be parsed is notified and the last good lyrics stay.
 
 **Migration v18:** Added `spectrogram_visible` BOOLEAN column to `config_data` (default `1`) for persisting the V2 lyrics editor's per-line spectrogram show/hide toggle across app launches.
 
@@ -284,7 +287,7 @@ Implements `From<PersistentTrack>` for seamless conversion from database entitie
 
 **PersistentArtist:** id, name, tracks_count
 
-**PersistentConfig:** skip_synced, skip_plain, show_line_count, try_embed, theme_mode, lrclib_instance, volume, auto_export_enabled, export_lrc, export_txt, export_embedded
+**PersistentConfig:** skip_synced, skip_plain, show_line_count, try_embed, theme_mode, lrclib_instance, volume, use_yaml_lyrics, auto_export_enabled, export_lrc, export_txt, export_embedded
 
 ## WebDriver Dev Bridge (`tauri-plugin-webdriver`)
 
@@ -477,6 +480,19 @@ Per-song beat sequences for HyperHDR, played back by the user's youtube-music `l
 - **Stems:** `light_cues::stem()` runs a full 4-stem `htdemucs` separation (drums/bass/other/vocals) into `app_cache_dir/cue-stems/<cache_key>/`, sharing `vocal_stem`'s job lock and Demucs runner (`run_demucs_with`). For `vocals` an existing lyrics-editor vocal stem is reused.
 - **Stem listing:** `get_cue_stems(filePath)` returns the stems already on disk (`drums`, `bass`, `other`, `vocals` from the cue cache; `vocals`/`instrumental` from the lyrics editor's 2-stem cache) without separating; `separate_cue_stems(filePath)` runs the 4-stem separation and returns the same map.
 - **Beats:** `generate_cue_beats(filePath, source, start, end, sensitivity?)` decodes the section of the chosen stem with `decoder::decode_slice` and runs an energy-rise onset detector (5 ms RMS envelope, rise over 10 ms, peaks over a ±150 ms adaptive mean, minimum gap per source); `refine_onset` then finds the exact start with 6 ms windows (1-3 ms error on synthetic hits). Sources: `kick` (drums stem low-passed at 150 Hz), `drums`, `bass` (300 Hz low-pass), `vocals`, `other`, `mix` (original file, 150 Hz low-pass).
+
+### Sung Takes (`singing.rs`, `python/sing_align.py`)
+
+For the editor's Sing tab. The song plays while the microphone (cpal) is recorded, and each take knows where in the song it was.
+
+- **Commands:** `list_microphones`, `start_take` (the track must be loaded in the player), `stop_take`, `list_takes`, `delete_take`, `time_sung_lines`, `hear_sung_phrases`, `time_lines_by_stem` (each line on its own, in its piece of the vocal stem), `measure_tap_delay`, `get_sung_lyrics`, `save_sung_lyrics`. **Events:** `take-level` (loudness, in song seconds) and `take-ended` (paused, moved or ended: call `stop_take` to get the take).
+- **Exact start:** `Player::cue` (`cue_track`) loads the track again, paused at a position: after a plain seek, about half a second of the old sound is still heard.
+- **Lead-in:** `start_take` gets a `plan`: seconds to wait in silence, where the song starts, and from where the microphone is kept. Stopping before that gives no take (null).
+- **Taps:** `stop_take` can be given the syllables tapped meanwhile; they are kept in the take's JSON.
+- **Files:** WAV + JSON in `{app data}/sung takes/{song}/`, and `sung lyrics.json` with the times found, whose format is the screen's (`secondLyrics.js`). They never leave the computer.
+- **Times:** `sing_align.py` (embedded; needs the system Python with torch and torchaudio) places the lines on the take, from its first one on; lines that aren't sung give `null`. Lines that overlap another one are left out easily (one singer can't sing both), and the times the lines have now are a hint. The phrases that are sung, whatever they say, are given too; `hear_sung_phrases` guesses their words with Whisper, if one of its models is already in `~/.cache/whisper`.
+- **Delay:** the take, or the taps, are compared with the vocal stem to measure how late the singer was. Without a stem, or if it isn't clear, a usual delay is used and `measured` is false (null for taps).
+- **Testing:** in debug builds, `LRCGET_TAKE_FROM_OUTPUT=1` records what the computer plays instead of the microphone.
 
 ### Light Cue Matching (`cue_align.rs`)
 

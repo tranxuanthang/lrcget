@@ -2936,6 +2936,7 @@ dependencies = [
  "anyhow",
  "charabia",
  "collapse",
+ "cpal",
  "data-encoding",
  "globwalk",
  "include_dir",

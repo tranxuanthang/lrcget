@@ -167,6 +167,7 @@ pub fn get_config(db: &Connection) -> Result<PersistentConfig> {
         lrclib_instance,
         volume,
         spectrogram_visible,
+        use_yaml_lyrics,
         auto_export_enabled,
         export_lrc,
         export_txt,
@@ -188,6 +189,7 @@ pub fn get_config(db: &Connection) -> Result<PersistentConfig> {
             lrclib_instance: r.get("lrclib_instance")?,
             volume: r.get("volume")?,
             spectrogram_visible: r.get("spectrogram_visible")?,
+            use_yaml_lyrics: r.get("use_yaml_lyrics")?,
         })
     })?;
     Ok(row)
@@ -278,6 +280,19 @@ pub fn set_spectrogram_visible_config(visible: bool, db: &Connection) -> Result<
     let mut statement = db.prepare("UPDATE config_data SET spectrogram_visible = ? WHERE 1")?;
     statement.execute([visible])?;
     Ok(())
+}
+
+pub fn set_use_yaml_lyrics_config(enabled: bool, db: &Connection) -> Result<()> {
+    db.execute("UPDATE config_data SET use_yaml_lyrics = ?", [enabled])?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn migrate_for_tests(db: &mut Connection) {
+    Migrations::from_directory(&MIGRATIONS_DIR)
+        .unwrap()
+        .to_latest(db)
+        .unwrap();
 }
 
 pub fn find_artist(name: &str, db: &Connection) -> Result<i64> {

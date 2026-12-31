@@ -264,8 +264,15 @@ export const remapWordTimings = (line, newText) => {
   const firstRemoved = firstKept > 0
   const lastRemoved = lastKept < timed.length - 1
 
+  // The words that didn't change keep their syllables
+  const syllablesOf = word =>
+    words.find(old => old.start_ms === word.start_ms && old.text?.trim() === word.text.trim())
+      ?.syllables
+
   return {
-    words: nextWords,
+    words: nextWords.map(word =>
+      syllablesOf(word) ? { ...word, syllables: syllablesOf(word) } : word
+    ),
     startMs: firstRemoved ? nextWords[0].start_ms : null,
     endMs: lastRemoved ? groups.at(-1).end_ms : null,
   }

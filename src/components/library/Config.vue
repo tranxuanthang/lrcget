@@ -88,6 +88,22 @@
       </div>
 
       <div>
+        <label class="group-label mb-4">Lyrics files</label>
+
+        <div class="flex items-start">
+          <CheckboxButton id="use-yaml-lyrics" v-model="useYamlLyrics" name="use-yaml-lyrics">
+            <div class="flex flex-col">
+              <span class="mb-0.5">Use the YAML beside each song as its lyrics</span>
+              <span class="text-xs text-neutral-600 dark:text-neutral-400"
+                >Edits made to the file in other programs show up here, and saving or downloading
+                lyrics writes it. Songs without a YAML keep the lyrics in LRCGET's database.</span
+              >
+            </div>
+          </CheckboxButton>
+        </div>
+      </div>
+
+      <div>
         <label class="group-label mb-4">Experimental</label>
 
         <div class="flex items-start">
@@ -127,11 +143,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { ref, watch } from 'vue'
 import { useGlobalState } from '../../composables/global-state'
 import { usePlayer } from '@/composables/player.js'
+import { useToast } from 'vue-toastification'
 import RadioButton from '@/components/common/RadioButton.vue'
 import CheckboxButton from '@/components/common/CheckboxButton.vue'
 
 const { setThemeMode, setLrclibInstance } = useGlobalState()
 const { volume } = usePlayer()
+const toast = useToast()
 
 const emit = defineEmits(['close', 'refreshLibrary', 'fullScanLibrary', 'manageDirectories'])
 
@@ -140,6 +158,8 @@ const skipTracksWithSyncedLyrics = ref(true)
 const skipTracksWithPlainLyrics = ref(false)
 const showLineCount = ref(true)
 const tryEmbedLyrics = ref(false)
+const useYamlLyrics = ref(false)
+let hadYamlLyrics = false
 const editingThemeMode = ref('auto')
 const editingLrclibInstance = ref('')
 
@@ -153,6 +173,15 @@ const save = async () => {
     lrclibInstance: editingLrclibInstance.value,
     volume: volume.value,
   })
+  if (useYamlLyrics.value !== hadYamlLyrics) {
+    try {
+      const changed = await invoke('set_use_yaml_lyrics', { enabled: useYamlLyrics.value })
+      if (changed) toast.success(`Lyrics of ${changed} songs read from their YAML`)
+    } catch (error) {
+      toast.error(`The YAML setting couldn't be changed: ${error}`)
+      return
+    }
+  }
   setThemeMode(editingThemeMode.value)
   setLrclibInstance(editingLrclibInstance.value)
   emit('close')
@@ -190,6 +219,7 @@ const beforeOpenHandler = async () => {
 
   showLineCount.value = config.show_line_count
   tryEmbedLyrics.value = config.try_embed_lyrics
+  useYamlLyrics.value = hadYamlLyrics = config.use_yaml_lyrics
   editingThemeMode.value = config.theme_mode
   editingLrclibInstance.value = config.lrclib_instance
 }

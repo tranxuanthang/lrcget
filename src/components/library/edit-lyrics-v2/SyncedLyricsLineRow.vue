@@ -76,12 +76,14 @@
       <span
         class="mr-2 shrink-0 inline-block w-2 h-2 rounded-full border"
         :class="
-          hasWordSync
-            ? 'bg-emerald-500 border-emerald-500 dark:bg-emerald-400 dark:border-emerald-400'
-            : 'bg-neutral-300 border-neutral-400 dark:bg-neutral-600 dark:border-neutral-500'
+          hasSyllableSync
+            ? 'bg-sky-500 border-sky-500 dark:bg-sky-400 dark:border-sky-400'
+            : hasWordSync
+              ? 'bg-emerald-500 border-emerald-500 dark:bg-emerald-400 dark:border-emerald-400'
+              : 'bg-neutral-300 border-neutral-400 dark:bg-neutral-600 dark:border-neutral-500'
         "
-        :title="hasWordSync ? 'Word synced' : 'Word not synced'"
-        :aria-label="hasWordSync ? 'Word synced' : 'Word not synced'"
+        :title="syncLabel"
+        :aria-label="syncLabel"
       />
 
       <template v-if="romanizedParts.length > 0 && !isActive">
@@ -99,15 +101,14 @@
       </template>
       <template v-else-if="hasWordSync">
         <span
-          v-for="(word, wordIndex) in line.words"
-          :key="wordIndex"
+          v-for="(piece, pieceIndex) in pieces"
+          :key="pieceIndex"
           class="whitespace-pre-wrap"
           :class="{
-            'text-yellow-600 dark:text-yellow-300 font-bold': wordIndex === currentWordIndex,
+            'text-yellow-600 dark:text-yellow-300 font-bold': pieceIndex === currentPieceIndex,
           }"
+          >{{ piece.text }}</span
         >
-          {{ word.text }}
-        </span>
       </template>
       <template v-else>
         {{ line.text || ' ' }}
@@ -204,6 +205,7 @@ import {
 } from '@/composables/edit-lyrics-v2/shortcutRegistry.js'
 import { useRomanization } from '@/composables/edit-lyrics-v2/useRomanization.js'
 import { romanizeLine } from '@/utils/romanize.js'
+import { toPieces } from '@/utils/wordSyllables.js'
 
 const props = defineProps({
   hanLanguage: {
@@ -390,6 +392,20 @@ const hasWordSync = computed(() => {
   return props.line?.words && Array.isArray(props.line.words) && props.line.words.length > 0
 })
 
+const hasSyllableSync = computed(
+  () => hasWordSync.value && props.line.words.some(word => word?.syllables?.length > 1)
+)
+
+const syncLabel = computed(() =>
+  hasSyllableSync.value
+    ? 'Syllable synced'
+    : hasWordSync.value
+      ? 'Word synced'
+      : 'Word not synced'
+)
+
+const pieces = computed(() => (hasWordSync.value ? toPieces(props.line.words) : []))
+
 const displayedWords = computed(() => {
   if (hasWordSync.value) {
     return props.line.words.map(word => word?.text || '')
@@ -400,18 +416,12 @@ const displayedWords = computed(() => {
 
 const romanizedParts = useRomanization(() => [displayedWords.value, props.hanLanguage], romanizeLine, [])
 
-// Determine the currently playing word index based on progressMs
-const currentWordIndex = computed(() => {
-  if (!hasWordSync.value || !props.line.words) {
+// Which of these words, or pieces of them, is playing at progressMs
+const playingIndex = words => {
+  if (!hasWordSync.value || !isLinePlaying.value) {
     return -1
   }
 
-  // Check if we're within the line's time range
-  if (!isLinePlaying.value) {
-    return -1
-  }
-
-  const words = props.line.words
   const lineEndMs = props.line?.end_ms
 
   for (let i = 0; i < words.length; i++) {
@@ -429,7 +439,10 @@ const currentWordIndex = computed(() => {
   }
 
   return -1
-})
+}
+
+const currentWordIndex = computed(() => playingIndex(props.line.words))
+const currentPieceIndex = computed(() => playingIndex(pieces.value))
 
 defineExpose({
   rowElement,

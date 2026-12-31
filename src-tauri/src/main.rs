@@ -18,9 +18,11 @@ pub mod player;
 pub mod scanner;
 pub mod state;
 pub mod utils;
+pub mod singing;
 pub mod vocal_stem;
 pub mod waveform;
 pub mod word_segmentation;
+pub mod yaml_lyrics;
 
 use persistent_entities::{
     PersistentAlbum, PersistentArtist, PersistentConfig, PersistentTrack, PlayableTrack,
@@ -433,12 +435,57 @@ async fn get_track_ids(
 async fn get_track(
     track_id: i64,
     app_state: State<'_, AppState>,
+    app_handle: AppHandle,
 ) -> Result<PersistentTrack, String> {
+    refresh_yaml(Some(track_id), None, &app_handle)?;
     let conn_guard = app_state.db.lock().unwrap();
     let conn = conn_guard.as_ref().unwrap();
     let track = library::get_track(track_id, conn).map_err(|err| err.to_string())?;
 
     Ok(track)
+}
+
+/// With "Use the YAML beside each song": bring in the YAMLs edited outside.
+fn refresh_yaml(
+    only: Option<i64>,
+    keep: Option<&std::path::Path>,
+    app_handle: &AppHandle,
+) -> Result<usize, String> {
+    let result = app_handle
+        .db(|db| yaml_lyrics::refresh(only, keep, db))
+        .map_err(|err| err.to_string())?;
+    for id in &result.changed {
+        let _ = app_handle.emit("reload-track-id", id);
+        let _ = app_handle.emit("yaml-lyrics-changed", id);
+    }
+    if !result.errors.is_empty() {
+        let app_state: State<AppState> = app_handle.state();
+        let mut queue = app_state.queued_notifications.lock().unwrap();
+        queue.extend(result.errors.into_iter().map(|message| Notify {
+            message,
+            notify_type: NotifyType::Error,
+        }));
+    }
+    Ok(result.changed.len())
+}
+
+#[tauri::command]
+async fn refresh_yaml_lyrics(app_handle: AppHandle) -> Result<usize, String> {
+    refresh_yaml(None, None, &app_handle)
+}
+
+#[tauri::command]
+async fn set_use_yaml_lyrics(enabled: bool, app_handle: AppHandle) -> Result<usize, String> {
+    app_handle
+        .db(|db| db::set_use_yaml_lyrics_config(enabled, db))
+        .map_err(|err| err.to_string())?;
+    yaml_lyrics::forget();
+    let keep = app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|err| err.to_string())?
+        .join("lyrics replaced by YAML");
+    refresh_yaml(None, Some(&keep), &app_handle)
 }
 
 #[tauri::command]
@@ -713,17 +760,7 @@ async fn download_lyrics(
 
     // Upsert the lyricsfile record (handles presence fields automatically)
     app_handle
-        .db(|db: &Connection| {
-            db::upsert_lyricsfile_for_track(
-                track.id,
-                &track.title,
-                &track.album_name,
-                &track.artist_name,
-                track.duration,
-                &lyricsfile_content,
-                db,
-            )
-        })
+        .db(|db: &Connection| yaml_lyrics::store(&track, &lyricsfile_content, db))
         .map_err(|err| err.to_string())?;
 
     let _ = app_handle.emit("reload-track-id", track_id);
@@ -807,17 +844,7 @@ async fn apply_lyrics(
 
     // Upsert the lyricsfile record (handles presence fields automatically)
     app_handle
-        .db(|db: &Connection| {
-            db::upsert_lyricsfile_for_track(
-                track.id,
-                &track.title,
-                &track.album_name,
-                &track.artist_name,
-                track.duration,
-                &lyricsfile_content,
-                db,
-            )
-        })
+        .db(|db: &Connection| yaml_lyrics::store(&track, &lyricsfile_content, db))
         .map_err(|err| err.to_string())?;
 
     std::thread::spawn(move || {
@@ -1086,17 +1113,7 @@ async fn save_lyrics(
 
         // Update or create the lyricsfile record (presence fields are set automatically)
         app_handle
-            .db(|db: &Connection| {
-                db::upsert_lyricsfile_for_track(
-                    track.id,
-                    &track.title,
-                    &track.album_name,
-                    &track.artist_name,
-                    track.duration,
-                    lyricsfile,
-                    db,
-                )
-            })
+            .db(|db: &Connection| yaml_lyrics::store(&track, lyricsfile, db))
             .map_err(|err| err.to_string())?;
 
         app_handle.emit("reload-track-id", id).unwrap();
@@ -1579,6 +1596,16 @@ fn seek_track(
     Ok(())
 }
 
+/// Leaves the track paused at `position`; `resume_track` starts it exactly there.
+#[tauri::command]
+fn cue_track(position: f64, app_state: tauri::State<AppState>) -> Result<(), String> {
+    let mut player_guard = app_state.player.lock().map_err(|e| e.to_string())?;
+    match *player_guard {
+        Some(ref mut player) => player.cue(position).map_err(|err| err.to_string()),
+        None => Ok(()),
+    }
+}
+
 #[tauri::command]
 fn stop_track(app_state: tauri::State<AppState>) -> Result<(), String> {
     let mut player_guard = app_state.player.lock().map_err(|e| e.to_string())?;
@@ -1779,6 +1806,103 @@ async fn get_cue_waveform(file_path: String) -> Result<waveform::Waveform, Strin
         .map_err(|err| format!("Reading the waveform failed: {err}"))?
 }
 
+#[tauri::command]
+async fn list_microphones() -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(singing::microphones)
+        .await
+        .map_err(|err| format!("Failed to list the microphones: {err}"))
+}
+
+/// Records the microphone and plays the loaded track, both on the same clock.
+#[tauri::command]
+async fn start_take(
+    file_path: String,
+    microphone: Option<String>,
+    part: Option<String>,
+    plan: singing::Plan,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        singing::start(&app_handle, &file_path, microphone, part, plan)
+    })
+    .await
+    .map_err(|err| format!("The recording failed: {err}"))?
+}
+
+#[tauri::command]
+async fn stop_take(taps: Option<Vec<(f64, f64)>>) -> Result<Option<singing::Take>, String> {
+    tokio::task::spawn_blocking(move || singing::stop(taps.unwrap_or_default()))
+        .await
+        .map_err(|err| format!("The recording failed: {err}"))?
+}
+
+#[tauri::command]
+fn list_takes(file_path: String, app_handle: AppHandle) -> Result<Vec<singing::Take>, String> {
+    singing::takes(&app_handle, &file_path)
+}
+
+#[tauri::command]
+fn delete_take(file_path: String, id: String, app_handle: AppHandle) -> Result<(), String> {
+    singing::delete(&app_handle, &file_path, &id)
+}
+
+#[tauri::command]
+async fn time_sung_lines(
+    file_path: String,
+    id: String,
+    lines: Vec<singing::Asked>,
+    app_handle: AppHandle,
+) -> Result<singing::Timed, String> {
+    singing::time_lines(&app_handle, &file_path, &id, lines).await
+}
+
+#[tauri::command]
+async fn time_lines_by_stem(
+    file_path: String,
+    lines: Vec<singing::Near>,
+    app_handle: AppHandle,
+) -> Result<Vec<Option<singing::SungLine>>, String> {
+    singing::time_by_stem(&app_handle, &file_path, &lines).await
+}
+
+#[tauri::command]
+async fn hear_sung_phrases(
+    file_path: String,
+    id: String,
+    phrases: Vec<[f64; 2]>,
+    delay: f64,
+    lines: Vec<String>,
+    app_handle: AppHandle,
+) -> Result<Vec<String>, String> {
+    singing::hear(&app_handle, &file_path, &id, &phrases, delay, &lines).await
+}
+
+#[tauri::command]
+fn get_sung_lyrics(file_path: String, app_handle: AppHandle) -> Result<serde_json::Value, String> {
+    singing::lyrics(&app_handle, &file_path)
+}
+
+#[tauri::command]
+fn save_sung_lyrics(
+    file_path: String,
+    lines: serde_json::Value,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    singing::save_lyrics(&app_handle, &file_path, &lines)
+}
+
+/// How late the taps are, in seconds; null if it can't be told.
+#[tauri::command]
+async fn measure_tap_delay(
+    file_path: String,
+    taps: Vec<f64>,
+    app_handle: AppHandle,
+) -> Result<Option<f64>, String> {
+    tokio::task::spawn_blocking(move || singing::tap_delay(&app_handle, &file_path, &taps))
+        .await
+        .map_err(|err| format!("Measuring the delay failed: {err}"))?
+}
+
 #[tokio::main]
 async fn main() {
     let builder = tauri::Builder::default()
@@ -1839,11 +1963,14 @@ async fn main() {
             pause_track,
             resume_track,
             seek_track,
+            cue_track,
             stop_track,
             get_audio_slice,
             set_volume,
             set_playback_speed,
             set_spectrogram_visible,
+            refresh_yaml_lyrics,
+            set_use_yaml_lyrics,
             open_devtools,
             drain_notifications,
             find_matching_tracks,
@@ -1863,6 +1990,17 @@ async fn main() {
             generate_cue_beats,
             match_cue_beats,
             get_cue_waveform,
+            list_microphones,
+            start_take,
+            stop_take,
+            list_takes,
+            delete_take,
+            time_sung_lines,
+            hear_sung_phrases,
+            time_lines_by_stem,
+            measure_tap_delay,
+            get_sung_lyrics,
+            save_sung_lyrics,
             get_cue_stems,
             set_cue_preview,
             get_cue_preview_status,

@@ -175,7 +175,9 @@ const lyricsStatus = computed(() => {
   return null
 })
 
-const openEditLyricsV2 = track => {
+const openEditLyricsV2 = async listed => {
+  // The YAML may have been edited since the list was drawn
+  const track = await invoke('get_track', { trackId: listed.id })
   const audioSource = {
     type: 'library',
     id: track.id,

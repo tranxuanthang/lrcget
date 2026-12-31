@@ -41,7 +41,7 @@
                 ? 'button-primary'
                 : 'button-normal'
           "
-          :disabled="!hasVocalStem"
+          :disabled="!hasVocalStem || isRecording"
           @click="setAudioMode('vocals')"
         >
           Only vocals
@@ -64,7 +64,7 @@
           Plain
         </button>
         <button
-          class="button text-sm h-8 w-24 rounded-r-full rounded-l-none"
+          class="button text-sm h-8 w-24 rounded-none"
           :class="
             isInstrumental
               ? 'button-disabled'
@@ -76,6 +76,17 @@
           @click="activeTab = 'synced'"
         >
           Synced
+        </button>
+        <button
+          class="button text-sm h-8 w-20 rounded-r-full rounded-l-none"
+          :class="
+            !canSing ? 'button-disabled' : activeTab === 'sing' ? 'button-primary' : 'button-normal'
+          "
+          :disabled="!canSing"
+          title="Sing the lines to time them"
+          @click="activeTab = 'sing'"
+        >
+          Sing
         </button>
       </div>
 
@@ -99,7 +110,26 @@
           @pause="pause"
           @seek="seek"
           @set-playback-speed="setPlaybackSpeed"
-        />
+        >
+          <label
+            v-if="!isInstrumental"
+            class="flex-none flex items-center gap-1.5 text-xs whitespace-nowrap"
+            :class="hasWords ? 'cursor-pointer' : 'opacity-40'"
+            :title="
+              hasWords
+                ? 'In MVAA\'s videos: on, the words light up one by one; off, whole lines. Save to keep it'
+                : 'No line has synced words'
+            "
+          >
+            <input
+              type="checkbox"
+              :checked="wordSync"
+              :disabled="!hasWords"
+              @change="setWordSync($event.target.checked)"
+            />
+            Word sync
+          </label>
+        </EditLyricsV2PlayerBar>
       </div>
 
       <!-- Instrumental State -->
@@ -128,6 +158,19 @@
         @change-font-size="changeCodemirrorFontSizeBy"
         @reset-font-size="resetCodemirrorFontSize"
         @mark-as-instrumental="setInstrumental(true)"
+      />
+
+      <SingPanel
+        v-else-if="activeTab === 'sing'"
+        :lines="syncedLines"
+        :file-path="audioSource.file_path"
+        :source="playbackSource"
+        :has-vocal-stem="hasVocalStem"
+        :dirty="isDirty"
+        :selected-line-id="syncedLines[selectedSyncedLineIndex]?.id ?? null"
+        @apply="applySungLines"
+        @recording="isRecording = $event"
+        @select-line="sungLineId = $event"
       />
 
       <SyncedLyricsEditor
@@ -186,6 +229,7 @@ import EditLyricsV2HeaderActions from '@/components/library/edit-lyrics-v2/EditL
 import EditLyricsV2PlayerBar from '@/components/library/edit-lyrics-v2/EditLyricsV2PlayerBar.vue'
 import PlainLyricsCodeEditor from '@/components/library/edit-lyrics-v2/PlainLyricsCodeEditor.vue'
 import SyncedLyricsEditor from '@/components/library/edit-lyrics-v2/SyncedLyricsEditor.vue'
+import SingPanel from '@/components/library/edit-lyrics-v2/sing/SingPanel.vue'
 import KeyboardShortcutsModal from '@/components/library/edit-lyrics-v2/KeyboardShortcutsModal.vue'
 import Keyboard from '~icons/mdi/keyboard'
 import { useEditLyricsV2Document } from '@/composables/edit-lyrics-v2/useEditLyricsV2Document.js'
@@ -200,6 +244,7 @@ import { usePlayer } from '@/composables/player.js'
 import { open } from '@tauri-apps/plugin-dialog'
 import { readText } from '@tauri-apps/plugin-clipboard-manager'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { parseLrcLines } from '@/utils/lyricsfile.js'
 
 const props = defineProps({
@@ -227,6 +272,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close'])
+let unlistenYaml = null
 
 const { disableHotkey, enableHotkey } = useGlobalState()
 const {
@@ -255,6 +301,8 @@ const {
   plainLyrics,
   syncedLines,
   lyricsfileDocument,
+  wordSync,
+  setWordSync,
   isDirty,
   selectedSyncedLineIndex,
   selectedSyncedLineIndices,
@@ -346,6 +394,25 @@ const { playLine, playLineAtOffset, resumeOrPlay } = useEditLyricsV2Playback({
   resume,
   seek,
 })
+
+const canSing = computed(
+  () => !isInstrumental.value && Boolean(props.audioSource?.file_path) && syncedLines.value.length > 0
+)
+const isRecording = ref(false)
+const hasWords = computed(() => syncedLines.value.some(line => line.words?.length))
+// The line chosen in the Sing tab is the selected one in the others too. By id: its place may change
+// when it's timed.
+const sungLineId = ref(null)
+watch(activeTab, (_, before) => {
+  if (before !== 'sing') return
+  selectSyncedLine(syncedLines.value.findIndex(line => line.id === sungLineId.value))
+})
+const applySungLines = lines => {
+  updateSyncedLines(lines)
+  // timed by hand: MVAA's `retime` leaves it alone
+  const document = lyricsfileDocument.value ?? {}
+  lyricsfileDocument.value = { ...document, metadata: { ...document.metadata, retime: false } }
+}
 
 const handlePlayLineAtOffset = ({ lineIndex, offsetMs }) => {
   return playLineAtOffset(lineIndex, offsetMs)
@@ -561,6 +628,7 @@ const { open: openConfirmModal, close: closeConfirmModal } = useModal({
 })
 
 const handleClose = () => {
+  if (isRecording.value) return
   if (isDirty.value) {
     openConfirmModal()
   } else {
@@ -605,11 +673,22 @@ onMounted(() => {
 
   bindHotkeys()
   bindSyncedHotkeys()
+
+  unlistenYaml = listen('yaml-lyrics-changed', async event => {
+    if (props.trackId === null || event.payload !== props.trackId) return
+    if (isDirty.value) {
+      toast.warning('This YAML was changed in another program. Saving here will replace it.')
+      return
+    }
+    const track = await invoke('get_track', { trackId: props.trackId })
+    if (!isDirty.value) initializeLyrics(track.lyricsfile ?? '')
+  })
 })
 
 onUnmounted(() => {
   unbindSyncedHotkeys()
   unbindHotkeys()
   enableHotkey()
+  void unlistenYaml?.then(stop => stop())
 })
 </script>

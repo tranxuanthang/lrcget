@@ -65,6 +65,7 @@
 </template>
 
 <script setup>
+import { withoutLyricsfileExtras } from '@/utils/lyricsfile.js'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -119,7 +120,7 @@ const publishLyrics = async () => {
       albumName: props.track.album_name,
       artistName: props.track.artist_name,
       duration: props.track.duration,
-      lyricsfile: props.lyricsfile,
+      lyricsfile: withoutLyricsfileExtras(props.lyricsfile),
     })
 
     toast.success(

@@ -12,6 +12,7 @@ import {
   splitSyncedLineAtCaret as divideSyncedLineAtCaret,
   splitSyncedLineAtWord as divideSyncedLineAtWord,
 } from '@/composables/edit-lyrics-v2/splitSyncedLine.js'
+import { joinHyphens } from '@/utils/hyphenSyllables.js'
 import { remapWordTimings } from '@/composables/edit-lyrics-v2/remapWordTimings.js'
 
 const createEmptySyncedLine = () => normalizeSyncedLine({})
@@ -240,23 +241,42 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     isSyncedLineEditing.value = value
   }
 
-  const initializeLyrics = () => {
+  const initializeLyrics = (content = null) => {
     // Get lyrics content from lyricsfile prop, or empty string if none
-    const lyricsfileContent = lyricsfile.value?.content ?? ''
+    const lyricsfileContent = content ?? lyricsfile.value?.content ?? ''
 
     console.log(lyricsfileContent)
     const parsed = parseLyricsfile(lyricsfileContent)
 
     pausePlainSync = true
-    plainLyrics.value = parsed.plainLyrics
-    syncedLines.value = parsed.syncedLines.map(line => normalizeSyncedLine(line))
+    // Syllables that were written with "-" are read as syllables, to be saved like that
+    const renamed = new Map()
+    let converted = 0
+    const lines = parsed.syncedLines.map(line => {
+      const joined = joinHyphens(line)
+      if (joined !== line) converted++
+      if (joined.text !== line.text) renamed.set(line.text.trim(), joined.text.trim())
+      return normalizeSyncedLine(joined)
+    })
+    plainLyrics.value = renamed.size
+      ? parsed.plainLyrics
+          .split('\n')
+          .map(text => renamed.get(text.trim()) ?? text)
+          .join('\n')
+      : parsed.plainLyrics
+    syncedLines.value = lines
     isInstrumental.value = parsed.isInstrumental
 
     lyricsfileDocument.value = parsed.document
     console.log(lyricsfileDocument.value)
-    isDirty.value = false
+    isDirty.value = converted > 0
     isSyncedLineEditing.value = false
     pausePlainSync = false
+    if (converted) {
+      toast?.info?.(
+        `${converted} ${converted === 1 ? 'line' : 'lines'} with "-" now ${converted === 1 ? 'has' : 'have'} syllables. Save to keep them.`
+      )
+    }
     ensureSelectedSyncedLine()
   }
 
@@ -264,6 +284,14 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     plainLyrics.value = lyrics
     // Plain edits stay on the plain side until the next synced edit, which
     // rebuilds plain lyrics from the synced lines.
+    isDirty.value = true
+  }
+
+  // Whether MVAA's videos light up the words, or whole lines. LRCGET itself doesn't use it.
+  const wordSync = computed(() => lyricsfileDocument.value?.metadata?.word_sync === true)
+  const setWordSync = on => {
+    const document = lyricsfileDocument.value ?? {}
+    lyricsfileDocument.value = { ...document, metadata: { ...document.metadata, word_sync: on } }
     isDirty.value = true
   }
 
@@ -369,10 +397,15 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
       return { ...line, text: newText, words: [] }
     }
 
+    // A "-" typed in a word cuts it in syllables, and stays as it was typed
+    const { words } = joinHyphens(
+      { ...line, text: newText, words: remapped.words },
+      { keep: true }
+    )
     return {
       ...line,
       text: newText,
-      words: remapped.words,
+      words,
       ...(Number.isFinite(remapped.startMs) ? { start_ms: remapped.startMs } : {}),
       ...(Number.isFinite(remapped.endMs) ? { end_ms: remapped.endMs } : {}),
     }
@@ -874,6 +907,8 @@ export function useEditLyricsV2Document({ audioSource, lyricsfile, trackId, prog
     plainLyrics,
     syncedLines,
     lyricsfileDocument,
+    wordSync,
+    setWordSync,
     isDirty,
     selectedSyncedLineIndex,
     selectedSyncedLineIndices,

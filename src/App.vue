@@ -81,12 +81,18 @@ const onDirectoriesChanged = () => {
 const onScanComplete = () => {
   // Reset the scan flag after completion
   shouldScan.value = false
+  refreshYamlLyrics()
 }
+
+// Does nothing unless the YAML beside each song is its lyrics (Configuration)
+const refreshYamlLyrics = () => invoke('refresh_yaml_lyrics').catch(console.error)
 
 onMounted(async () => {
   init.value = await invoke('get_init')
   loading.value = false
   await loadGlobalState()
+  await refreshYamlLyrics()
+  window.addEventListener('focus', refreshYamlLyrics)
   darkModeHandle(themeMode.value)
   downloadNext()
   exportNext()

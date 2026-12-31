@@ -1,0 +1,1 @@
+ALTER TABLE config_data ADD COLUMN use_yaml_lyrics BOOLEAN NOT NULL DEFAULT FALSE;

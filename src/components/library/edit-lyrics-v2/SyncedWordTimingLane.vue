@@ -66,6 +66,16 @@
           </button>
           <button
             class="button button-normal text-xs px-2 py-1 rounded flex items-center gap-1"
+            :class="{ 'opacity-50': !canCutSyllables }"
+            :disabled="!canCutSyllables"
+            title="Cut every word in syllables, to time each one. Double-click a word to cut it yourself."
+            @click="handleCutSyllables"
+          >
+            <ContentCut class="w-3.5 h-3.5" />
+            <span>Syllables</span>
+          </button>
+          <button
+            class="button button-normal text-xs px-2 py-1 rounded flex items-center gap-1"
             title="Reset word timings to default state"
             @click="handleResetWords"
           >
@@ -194,6 +204,7 @@ import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import Equal from '~icons/mdi/equal'
 import Play from '~icons/mdi/play'
 import Close from '~icons/mdi/close'
+import ContentCut from '~icons/mdi/content-cut'
 import Waveform from '~icons/mdi/waveform'
 import EyeOff from '~icons/mdi/eye-off'
 import { useGlobalState } from '@/composables/global-state.js'
@@ -211,6 +222,8 @@ import {
 import { formatTimestampMs } from '@/utils/lyricsfile.js'
 import { romanizeWords } from '@/utils/romanize.js'
 import { segmentWords } from '@/utils/segment-words.js'
+import { cutPieces, cutsWord, fromPieces, toPieces } from '@/utils/wordSyllables.js'
+import { isSpanish, syllables } from './sing/tappedLines.js'
 import { ensureLineWords, distributeWordTimings, hasValidWords } from '@/utils/word-tokenizer.js'
 
 const props = defineProps({
@@ -345,6 +358,7 @@ const laneEndMs = computed(() => {
   return actualLineEndMs.value + LANE_CONTEXT_MS
 })
 
+// The lane edits a word's syllables like words: see `toPieces`
 const words = computed(() => {
   if (!isWordSyncAvailable.value) return []
 
@@ -367,8 +381,16 @@ const words = computed(() => {
 
   const lineWithWords = ensureLineWords(props.selectedLine, props.allLines, props.selectedLineIndex)
 
-  return lineWithWords.words || []
+  return toPieces(lineWithWords.words)
 })
+
+const updateWords = payload =>
+  emit('update:words', {
+    ...payload,
+    ...(payload.words
+      ? { words: fromPieces(payload.words, payload.lineEndMs ?? actualLineEndMs.value) }
+      : {}),
+  })
 
 const {
   dragState,
@@ -399,7 +421,7 @@ const {
   timelineEndMs: laneEndMs,
   selectedLineIndex: computed(() => props.selectedLineIndex),
   hasPersistedWords: hasActualWords,
-  onUpdateWords: payload => emit('update:words', payload),
+  onUpdateWords: updateWords,
   onWordTimingEdited: payload => emit('word-timing-edited', payload),
 })
 
@@ -481,7 +503,7 @@ const getWordEndMs = index => {
 const getBoundaryTitle = index => {
   if (index < displayedWords.value.length) {
     const wordText = displayedWords.value[index]?.text || 'word'
-    return `Adjust start of ${wordText}`
+    return `Adjust start of ${wordText.trim()}${displayedWords.value[index]?.inWord ? ' (syllable)' : ''}`
   }
 
   const lastWord = displayedWords.value[displayedWords.value.length - 1]
@@ -517,7 +539,7 @@ const getBoundaryLineClass = index => {
     return 'bg-neutral-600 dark:bg-neutral-300 w-[3px] ring-1 ring-neutral-500/25'
   }
 
-  return ''
+  return displayedWords.value[index]?.inWord ? '!bg-sky-500 dark:!bg-sky-400' : ''
 }
 
 const handleSyncWord = () => {
@@ -659,8 +681,17 @@ const handleSegmentSplitAt = ({ wordIndex, splitIndex, splitRatio }) => {
     Math.min(wordEndMs - 1, Math.round(wordStartMs + (wordEndMs - wordStartMs) * normalizedSplitRatio))
   )
 
-  const leftWord = { text: leftText, start_ms: wordStartMs, end_ms: splitTimeMs }
-  const rightWord = { text: rightText, start_ms: splitTimeMs }
+  const leftWord = {
+    text: leftText,
+    start_ms: wordStartMs,
+    end_ms: splitTimeMs,
+    ...(currentWord?.inWord ? { inWord: true } : {}),
+  }
+  const rightWord = {
+    text: rightText,
+    start_ms: splitTimeMs,
+    ...(cutsWord(leftText, rightText) ? { inWord: true } : {}),
+  }
   if (Number.isFinite(currentWord?.end_ms)) {
     rightWord.end_ms = currentWord.end_ms
   } else if (wordIndex >= displayedWords.value.length - 1) {
@@ -674,12 +705,25 @@ const handleSegmentSplitAt = ({ wordIndex, splitIndex, splitRatio }) => {
     ...displayedWords.value.slice(wordIndex + 1),
   ]
 
-  emit('update:words', {
+  updateWords({
     lineIndex: props.selectedLineIndex,
     words: updatedWords,
   })
 
   selectBoundary(Math.min(updatedWords.length - 1, wordIndex + 1))
+}
+
+const inSyllables = computed(() => {
+  const spanish = isSpanish(props.allLines.map(line => line.text ?? ''))
+  return cutPieces(words.value, text => syllables(text, spanish), getWordEndMs)
+})
+const canCutSyllables = computed(() => inSyllables.value.length > words.value.length)
+
+const handleCutSyllables = () => {
+  if (!isWordSyncAvailable.value || !canCutSyllables.value) return
+  cancelBoundaryInteraction()
+  updateWords({ lineIndex: props.selectedLineIndex, words: inSyllables.value })
+  resetBoundarySelection()
 }
 
 const loadDefaultSegmentation = async ({ force = false } = {}) => {
@@ -766,12 +810,15 @@ const handleSplitLineAtSelectedBoundary = () => {
   if (!Number.isInteger(wordIndex) || wordIndex <= 0 || wordIndex >= currentWords.length) {
     return
   }
+  if (currentWords[wordIndex].inWord) {
+    return
+  }
 
   cancelBoundaryInteraction()
   emit('split-line-at-word', {
     lineIndex: props.selectedLineIndex,
-    words: currentWords.map(word => ({ ...word })),
-    wordIndex,
+    words: fromPieces(currentWords, actualLineEndMs.value),
+    wordIndex: currentWords.slice(0, wordIndex).filter(word => !word.inWord).length,
     keepWords: hasActualWords.value,
   })
 }

@@ -9,6 +9,7 @@ const cloneWord = word => ({
   text: typeof word?.text === 'string' ? word.text : '',
   ...(Number.isFinite(word?.start_ms) ? { start_ms: word.start_ms } : {}),
   ...(Number.isFinite(word?.end_ms) ? { end_ms: word.end_ms } : {}),
+  ...(word?.syllables ? { syllables: word.syllables } : {}),
 })
 
 const joinedWordText = words => words.map(word => word.text || '').join('')
