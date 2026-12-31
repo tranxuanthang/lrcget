@@ -347,8 +347,8 @@ const SHORTCUTS = [
   ['X', 'Remove all beats of the section'],
   ['K', 'Split the section at the playhead'],
   ['T / Shift+T', 'Shorten the section / all of them to their beats'],
-  ['C', 'Color the selected beat with the last color'],
-  ['Shift+C', "Clear the selected beat's color"],
+  ['C', 'Color the selected beat, or all if none is, with the last color'],
+  ['Shift+C', "Clear the selected beat's color, or all if none is"],
   ['Ctrl+Space', 'Play / pause'],
   ['Ctrl+S', 'Save'],
 ]
@@ -926,10 +926,10 @@ const removeSelectedBeat = () => {
   touch()
 }
 
-// color: '#rrggbb' or null (follow the music's color cycle)
+// color: '#rrggbb' or null (follow the music's color cycle). With no beat selected, all of them
 const setBeatColor = color => {
   const beat = selectedSection.value?.beats[selectedBeat.value]
-  if (!beat) return
+  if (!beat) return setAllBeatColors(color)
   beat.color = color
   if (color) lastColor.value = color
   touch()

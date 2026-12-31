@@ -34,19 +34,21 @@
           </span>
           <span v-if="!isBlackout(section)">{{ section.beats.length }} beats</span>
 
-          <!-- color of the selected beat (for songs that sing about colors) -->
+          <!-- color of the selected beat, or of all of them when none is
+               (for songs that sing about colors) -->
           <span
-            v-if="selectedBeatObject"
+            v-if="!isBlackout(section) && section.beats.length"
             class="flex items-center gap-1"
-            title="Color of the selected beat"
+            :title="selectedBeatObject ? 'Color of the selected beat' : 'Color of all the beats'"
           >
+            <span v-if="!selectedBeatObject" class="italic mr-1">All beats:</span>
             <button
               v-for="preset in COLOR_PRESETS"
               :key="preset.label"
               class="w-4 h-4 rounded-full border border-neutral-400 dark:border-neutral-500 shrink-0"
               :class="{
                 'ring-2 ring-offset-1 ring-neutral-900 dark:ring-white dark:ring-offset-neutral-800':
-                  (selectedBeatObject.color ?? null) === preset.value,
+                  shownColor === preset.value,
               }"
               :style="preset.value ? { backgroundColor: preset.value } : {}"
               :title="preset.label"
@@ -59,13 +61,14 @@
             <input
               type="color"
               class="w-5 h-5 p-0 border-0 bg-transparent cursor-pointer"
-              :value="selectedBeatObject.color || lastColor"
+              :value="shownColor || lastColor"
               title="Any color"
-              @click="selectedBeatObject.color || emit('set-beat-color', $event.target.value)"
+              @click="shownColor === null && emit('set-beat-color', $event.target.value)"
               @input="emit('set-beat-color', $event.target.value)"
               @change="$event.target.blur()"
             />
             <button
+              v-if="selectedBeatObject"
               class="button button-normal text-[10px] px-1.5 py-0.5 rounded"
               :title="
                 selectedBeatObject.color
@@ -80,7 +83,7 @@
           <span v-else class="italic">{{
             isBlackout(section)
               ? 'The lamps are off for the whole section'
-              : 'Select a beat to color it'
+              : 'Add beats to color them'
           }}</span>
         </div>
 
@@ -405,6 +408,13 @@ const COLOR_PRESETS = [
 ]
 
 const selectedBeatObject = computed(() => props.section?.beats?.[props.selectedBeat] ?? null)
+
+// the color the buttons show as chosen: null for none, undefined when the beats have different ones
+const shownColor = computed(() => {
+  if (selectedBeatObject.value) return selectedBeatObject.value.color ?? null
+  const colors = new Set(props.section?.beats?.map(beat => beat.color ?? null))
+  return colors.size === 1 ? [...colors][0] : undefined
+})
 
 const type = computed(() => cueType(props.section?.source))
 const hasRange = computed(
