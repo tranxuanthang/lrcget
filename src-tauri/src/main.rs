@@ -1723,6 +1723,11 @@ fn load_light_cues(
 }
 
 #[tauri::command(async)]
+fn get_cue_marks(file_path: String) -> Result<Option<light_cues::CueMarks>, String> {
+    light_cues::marks(&file_path)
+}
+
+#[tauri::command(async)]
 fn has_light_cues(artist: String, title: String, app_handle: AppHandle) -> bool {
     light_cues::has_cues(&app_handle, &artist, &title)
 }
@@ -1986,6 +1991,7 @@ async fn main() {
             set_light_cues_folder,
             load_light_cues,
             has_light_cues,
+            get_cue_marks,
             save_light_cues,
             generate_cue_beats,
             match_cue_beats,

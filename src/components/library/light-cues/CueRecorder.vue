@@ -55,6 +55,7 @@
           class="absolute top-0.5 bottom-0.5 min-w-[3px] bg-red-500"
           :style="span(held.start, Math.max(held.start, progress))"
         />
+        <CueMarks :marks="marks" :duration="duration" :to="duration" />
         <div
           class="absolute top-0 bottom-0 w-px bg-red-500"
           :style="{ left: `${percent(progress)}%` }"
@@ -107,7 +108,32 @@
         class="absolute bottom-0 h-4 min-w-[3px] bg-red-500"
         :style="span(held.start, Math.max(held.start, progress))"
       />
+      <CueMarks :marks="marks" :duration="duration" :to="duration" />
     </CueWave>
+
+    <!-- always there, so nothing jumps while the song plays -->
+    <div
+      v-if="marks"
+      class="flex items-center gap-2"
+      title="From the song's marks in MVAA's player"
+    >
+      <span>
+        In the mix: whole from
+        <b class="font-mono" style="color: #4cc38a">{{ formatCueTime(marks.full) }}</b> to
+        <b class="font-mono" style="color: #f0a04b">{{ formatCueTime(marks.ends) }}</b>
+      </span>
+      <span
+        v-if="part !== 'full'"
+        class="px-2 rounded-full text-white"
+        :class="part === 'unused' ? 'bg-red-600 font-bold' : 'bg-amber-600'"
+      >
+        {{
+          part === 'unused'
+            ? 'This part is not used: no cues needed'
+            : 'Transition: only lit up to the half of it'
+        }}
+      </span>
+    </div>
 
     <div v-if="beats.length || undoLabel" class="flex items-center gap-3">
       <template v-if="beats.length">
@@ -215,8 +241,17 @@ import CallSplit from '~icons/mdi/call-split'
 import Close from '~icons/mdi/close'
 import Record from '~icons/mdi/record'
 import Undo from '~icons/mdi/undo'
+import CueMarks from './CueMarks.vue'
 import CueWave from './CueWave.vue'
-import { CUE_TYPES, CUE_TYPE_KEYS, beatEnd, cueType, isBlackout } from './cueTypes.js'
+import { partAt } from './cueMarks.js'
+import {
+  CUE_TYPES,
+  CUE_TYPE_KEYS,
+  beatEnd,
+  cueType,
+  formatCueTime,
+  isBlackout,
+} from './cueTypes.js'
 import { drawWave } from './cueWave.js'
 import { recordedEnd } from './recordedBeats.js'
 
@@ -258,6 +293,7 @@ const props = defineProps({
   undoLabel: { type: String, default: null },
   wave: { type: Object, default: null }, // from prepareWave
   waveMessage: { type: String, default: '' }, // while there is no wave
+  marks: { type: Object, default: null }, // the part of the song MVAA's mix uses
 })
 
 const emit = defineEmits([
@@ -286,6 +322,7 @@ onMounted(() => {
 })
 onUnmounted(() => observer?.disconnect())
 
+const part = computed(() => partAt(props.marks, props.progress))
 const type = computed(() => props.settings.type)
 // fitted sections have no margins to choose
 const fields = computed(() => FIELDS.filter(({ key }) => key === 'gap' || !props.settings.fit))

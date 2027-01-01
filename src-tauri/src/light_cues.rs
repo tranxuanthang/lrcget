@@ -111,6 +111,36 @@ pub fn save(app: &AppHandle, artist: &str, title: &str, content: &str) -> Result
     Ok(path.to_string_lossy().into_owned())
 }
 
+// ---------------------------------------------------------------- MVAA's marks
+
+/// The part of a song that MVAA's party mix uses, in seconds: whole from `full` to
+/// `ends`, and lit at most from `from` to `to` (its transitions).
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct CueMarks {
+    from: f64,
+    full: f64,
+    ends: f64,
+    to: f64,
+}
+
+/// MVAA keeps them in `mix.json`, beside the songs it makes for LRCGET, by file name.
+/// None if the song isn't one of those.
+pub fn marks(file_path: &str) -> Result<Option<CueMarks>, String> {
+    let path = Path::new(file_path);
+    let list = path.with_file_name("mix.json");
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return Ok(None);
+    };
+    if !list.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&list)
+        .map_err(|err| format!("Failed to read {}: {err}", list.display()))?;
+    let all: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|err| format!("Failed to read {}: {err}", list.display()))?;
+    Ok(all.get(name).and_then(|value| serde_json::from_value(value.clone()).ok()))
+}
+
 // ---------------------------------------------------------------- stems
 
 fn stems_cache_dir(app: &AppHandle, source: &Path) -> Result<PathBuf, String> {
@@ -416,6 +446,25 @@ mod tests {
     fn file_name_replaces_forbidden_characters() {
         assert_eq!(file_name("AC/DC", "T.N.T.?"), "AC_DC - T.N.T._.json");
         assert_eq!(file_name(" ", " "), "-.json");
+    }
+
+    #[test]
+    fn reads_the_marks_beside_the_song() {
+        let dir = std::env::temp_dir().join(format!("lrcget-marks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        let missing = marks(&song("ñ.flac"));
+        std::fs::write(
+            dir.join("mix.json"),
+            r#"{"ñ.flac": {"from": 0, "full": 8.5, "ends": 90, "to": 94.25}}"#,
+        )
+        .unwrap();
+        let found = marks(&song("ñ.flac"));
+        let other = marks(&song("other.flac"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(missing, Ok(None));
+        assert_eq!(found, Ok(Some(CueMarks { from: 0.0, full: 8.5, ends: 90.0, to: 94.25 })));
+        assert_eq!(other, Ok(None));
     }
 
     #[test]

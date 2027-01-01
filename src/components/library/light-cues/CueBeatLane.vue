@@ -239,6 +239,8 @@
             :style="{ left: `${toPercent(section.end)}%`, right: 0 }"
           />
 
+          <CueMarks :marks="marks" :duration="duration" :from="laneStart" :to="laneEnd" />
+
           <div
             v-if="isBlackout(section)"
             class="absolute top-1 bottom-1 pointer-events-none flex items-center justify-center text-xs text-neutral-300 overflow-hidden"
@@ -349,6 +351,7 @@ import ArrowCollapse from '~icons/mdi/arrow-collapse-horizontal'
 import ContentCut from '~icons/mdi/content-cut'
 import SpectrogramPanel from '@/components/library/edit-lyrics-v2/SpectrogramPanel.vue'
 import { useGlobalState } from '@/composables/global-state.js'
+import CueMarks from './CueMarks.vue'
 import { beatEnd, cueType, formatCueTime, isBlackout } from './cueTypes.js'
 
 const CONTEXT = 0.5 // seconds shown around the section
@@ -368,6 +371,8 @@ const props = defineProps({
   tapOffsetMs: { type: Number, default: 60 },
   sensitivity: { type: Number, default: 0.5 },
   lastColor: { type: String, default: '#ffff00' },
+  marks: { type: Object, default: null }, // the part of the song MVAA's mix uses
+  duration: { type: Number, default: 0 }, // the song's
 })
 
 const emit = defineEmits([

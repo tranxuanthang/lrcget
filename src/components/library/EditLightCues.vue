@@ -138,6 +138,7 @@
           :undo-label="undoLabel"
           :wave="wave"
           :wave-message="waveMessage"
+          :marks="marks"
           @press="startRecording()"
           @release="stopRecording"
           @make="makeSections"
@@ -161,6 +162,8 @@
           :tap-offset-ms="tapOffsetMs"
           :sensitivity="sensitivity"
           :last-color="lastColor"
+          :marks="marks"
+          :duration="track?.duration || 0"
           :can-align="canAlignSelected"
           :align-title="alignTitle"
           :can-fit="Boolean(selectedSection && fitSection(selectedSection))"
@@ -217,6 +220,7 @@
             :scale="longestSection"
             :suggestion="suggestionFor(section)"
             :is-mixed="isMixed(section)"
+            :is-unused="isUnused(marks, section)"
             :can-align="canAlignSection(section) && !isAligning"
             :is-aligned="isAligned(section)"
             :align-title="alignTitleFor(section)"
@@ -301,6 +305,7 @@ import {
   splitAtCuts,
   suggestedType,
 } from '@/components/library/light-cues/matchedBeats.js'
+import { isUnused } from '@/components/library/light-cues/cueMarks.js'
 import { prepareWave } from '@/components/library/light-cues/cueWave.js'
 import {
   fitSection,
@@ -1637,6 +1642,18 @@ const load = async () => {
   }
 }
 
+// The part of the song MVAA's mix uses; null for songs that aren't MVAA's. Read again
+// when the window gets the focus: the marks may have been moved in the player meanwhile
+const marks = ref(null)
+const loadMarks = async () => {
+  if (!props.track?.file_path) return
+  try {
+    marks.value = await invoke('get_cue_marks', { filePath: props.track.file_path })
+  } catch (error) {
+    console.error(error) // the ones from before stay
+  }
+}
+
 const chooseFolder = async () => {
   const chosen = await open({
     directory: true,
@@ -1715,8 +1732,9 @@ onMounted(async () => {
   document.addEventListener('keydown', onKeyDown)
   document.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', stopRecording)
+  window.addEventListener('focus', loadMarks)
   frame = requestAnimationFrame(animate)
-  await Promise.all([load(), refreshStems()])
+  await Promise.all([load(), refreshStems(), loadMarks()])
   if (previewEnabled.value) pushPreview(true)
   statusTimer = setInterval(() => previewEnabled.value && pollStatus(), 500)
 })
@@ -1731,6 +1749,7 @@ onUnmounted(() => {
   document.removeEventListener('keydown', onKeyDown)
   document.removeEventListener('keyup', onKeyUp)
   window.removeEventListener('blur', stopRecording)
+  window.removeEventListener('focus', loadMarks)
   if (frame) cancelAnimationFrame(frame)
 })
 </script>

@@ -1,7 +1,7 @@
 <template>
   <div
     class="group flex items-center gap-2 px-4 py-1.5 rounded-md transition-colors h-9 select-none"
-    :class="rowClass"
+    :class="[rowClass, { 'opacity-50': isUnused }]"
     @mouseenter="hovered = true"
     @mouseleave="hovered = false"
     @click="emit('select', index)"
@@ -68,8 +68,15 @@
 
       <!-- always there, so the strips of all the rows are as wide -->
       <div class="shrink-0 w-16 flex justify-center">
+        <span
+          v-if="isUnused"
+          class="shrink-0 px-2 h-5 leading-5 rounded-full text-xs text-white bg-neutral-500 whitespace-nowrap"
+          title="MVAA's mix never gets to this part of the song: it needs no cues"
+        >
+          Not used
+        </span>
         <button
-          v-if="isMixed"
+          v-else-if="isMixed"
           class="shrink-0 px-2 h-5 rounded-full text-xs text-white bg-hoa-1100 opacity-90 hover:opacity-100"
           title="The beats follow more than one kind of sound: click to split the section by type"
           @click.stop="emit('accept-suggestion', index)"
@@ -228,6 +235,7 @@ const props = defineProps({
   progress: { type: Number, default: 0 }, // seconds
   scale: { type: Number, required: true }, // seconds that fit in the strip of beats
   isMixed: { type: Boolean, default: false }, // it should be split by type
+  isUnused: { type: Boolean, default: false }, // outside of what MVAA's mix uses
   canAlign: { type: Boolean, default: false },
   isAligned: { type: Boolean, default: false }, // its beats are where Align left them
   alignTitle: { type: String, default: '' },
