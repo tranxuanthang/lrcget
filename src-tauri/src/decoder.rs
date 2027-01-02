@@ -33,12 +33,32 @@ pub struct AudioSlice {
     pub sample_rate: u32,
 }
 
+/// The sum of several files with the same sample rate.
+fn decode_together(files: &[std::path::PathBuf], start_ms: i64, end_ms: i64) -> Result<AudioSlice, DecoderError> {
+    let read: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> =
+            files.iter().map(|path| scope.spawn(move || decode_slice(path, start_ms, end_ms))).collect();
+        threads.into_iter().map(|thread| thread.join().expect("decoding a stem panicked")).collect()
+    });
+    let mut read = read.into_iter();
+    let mut sum = read.next().ok_or(DecoderError::NoDefaultTrack)??;
+    for part in read {
+        for (total, sample) in sum.samples.iter_mut().zip(part?.samples) {
+            *total += sample;
+        }
+    }
+    Ok(sum)
+}
+
 /// Decode the audio file at `path` between `[start_ms, end_ms)` and return
 /// mono f32 samples normalized to roughly [-1.0, 1.0]. Multi-channel sources
 /// are downmixed by averaging.
 pub fn decode_slice(path: &Path, start_ms: i64, end_ms: i64) -> Result<AudioSlice, DecoderError> {
     if end_ms <= start_ms || start_ms < 0 {
         return Err(DecoderError::InvalidRange { start_ms, end_ms });
+    }
+    if let Some(parts) = crate::music::parts(path) {
+        return decode_together(&parts, start_ms, end_ms);
     }
 
     let file = File::open(path)?;

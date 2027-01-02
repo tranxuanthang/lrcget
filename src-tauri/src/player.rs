@@ -1,7 +1,7 @@
 use anyhow::Result;
 use kira::{
     sound::{
-        streaming::{StreamingSoundData, StreamingSoundHandle},
+        streaming::StreamingSoundHandle,
         FromFileError, PlaybackState,
     },
     AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Tween,
@@ -98,7 +98,7 @@ impl Player {
         self.track = Some(track);
 
         if let Some(ref mut track) = self.track {
-            let sound_data = StreamingSoundData::from_file(&track.file_path)?;
+            let sound_data = crate::music::open(&track.file_path)?;
 
             self.duration = sound_data.duration().as_secs_f64();
             self.sound_handle = Some(self.manager.play(sound_data)?);
@@ -121,7 +121,7 @@ impl Player {
         let Some(track) = &self.track else { return Ok(()) };
         let now = Tween { duration: std::time::Duration::ZERO, ..Default::default() };
         let position = position.clamp(0.0, self.duration.max(0.0));
-        let sound_data = StreamingSoundData::from_file(&track.file_path)?
+        let sound_data = crate::music::open(&track.file_path)?
             .start_position(position)
             .volume(Self::volume_as_decibels(self.volume))
             .playback_rate(self.playback_speed);

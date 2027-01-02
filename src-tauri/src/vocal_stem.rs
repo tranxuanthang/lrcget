@@ -1,17 +1,18 @@
-use std::collections::HashSet;
-use std::ffi::OsStr;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
 use tauri::{AppHandle, Manager};
 use tokio::process::Command;
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::scanner::hasher::compute_quick_hash;
+use crate::music;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const VOCALS_WAV: &str = "vocals.wav";
+/// The usual model, and the slow one that separates a bit better: its stems are used first.
+const MODEL: &str = "htdemucs";
+const BEST: &str = "htdemucs_ft";
+pub(crate) const STEMS: [&str; 4] = ["drums", "bass", "other", "vocals"];
 
 pub(crate) struct JobGuard(String);
 
@@ -49,103 +50,82 @@ pub(crate) fn normalize_source_path(file_path: &str) -> Result<PathBuf, String> 
     Ok(strip_windows_extended_prefix(canonical))
 }
 
-pub(crate) fn cache_key(source_path: &Path) -> String {
-    let hash = compute_quick_hash(source_path)
-        .unwrap_or_else(|_| format!("{:016x}", xxh3_64(source_path.to_string_lossy().as_bytes())));
-    let size = std::fs::metadata(source_path)
-        .map(|meta| meta.len())
-        .unwrap_or(0);
-    let modified = std::fs::metadata(source_path)
-        .ok()
-        .and_then(|meta| meta.modified().ok())
-        .and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
-
-    format!("{hash}-{size}-{modified}")
+/// What the song sounds like, not its tags or date: writing its tags must not
+/// separate it again. A FLAC says it itself (the MD5 of its samples).
+pub(crate) fn sound_key(path: &Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    if bytes.starts_with(b"fLaC") && bytes.len() > 42 && bytes[26..42].iter().any(|x| *x != 0) {
+        return Ok(format!("flac-{}", bytes[26..42].iter().map(|x| format!("{x:02x}")).collect::<String>()));
+    }
+    let mut sound = &bytes[..];
+    if sound.starts_with(b"ID3") && sound.len() > 10 {
+        let size = sound[6..10].iter().fold(0usize, |sum, x| (sum << 7) | usize::from(x & 0x7f));
+        sound = sound.get(10 + size..).unwrap_or(sound);
+    }
+    if sound.len() > 128 && sound[sound.len() - 128..].starts_with(b"TAG") {
+        sound = &sound[..sound.len() - 128];
+    }
+    Ok(format!("{:016x}-{}", xxh3_64(sound), sound.len()))
 }
 
-fn vocal_stem_cache_dir(app_handle: &AppHandle, source_path: &Path) -> Result<PathBuf, String> {
-    let cache_root = app_handle
+fn cache_dir(app: &AppHandle, source: &Path) -> Result<PathBuf, String> {
+    let root = app
         .path()
         .app_cache_dir()
         .map_err(|err| format!("Failed to resolve app cache directory: {err}"))?;
-    Ok(cache_root.join("vocal-stems").join(cache_key(source_path)))
+    let key = sound_key(source).map_err(|err| format!("Failed to read {}: {err}", source.display()))?;
+    Ok(root.join("stems").join(key))
 }
 
-pub fn expected_cached_vocals_path(out_dir: &Path) -> PathBuf {
-    out_dir.join("htdemucs").join(VOCALS_WAV)
+/// One stem in a folder: FLAC, or the WAV Demucs makes by itself.
+pub(crate) fn stem_in(folder: &Path, name: &str) -> Option<PathBuf> {
+    ["flac", "wav"].iter().map(|kind| folder.join(format!("{name}.{kind}"))).find(|path| path.is_file())
 }
 
-fn find_vocals_wav(root: &Path) -> Option<PathBuf> {
-    if !root.is_dir() {
-        return None;
-    }
-
-    let expected = expected_cached_vocals_path(root);
-    if expected.is_file() {
-        return Some(expected);
-    }
-
-    walk_for_vocals_wav(root, 0)
+/// `{song folder}/separated/{model}/{song}`, where Demucs leaves them when the user runs it.
+fn sidecar_dirs(source: &Path) -> Vec<PathBuf> {
+    let (Some(parent), Some(stem)) = (source.parent(), source.file_stem()) else { return Vec::new() };
+    let Ok(models) = std::fs::read_dir(parent.join("separated")) else { return Vec::new() };
+    models.flatten().map(|model| model.path().join(stem)).filter(|folder| folder.is_dir()).collect()
 }
 
-fn walk_for_vocals_wav(dir: &Path, depth: u32) -> Option<PathBuf> {
-    if depth > 4 {
-        return None;
-    }
-
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_file() && path.file_name().and_then(OsStr::to_str) == Some(VOCALS_WAV) {
-            return Some(path);
-        }
-        if path.is_dir() {
-            if let Some(found) = walk_for_vocals_wav(&path, depth + 1) {
-                return Some(found);
+/// The stems in the folders, the first ones first: `drums`, `bass`, `other`, `vocals`, and
+/// `instrumental`, which is the other three together (music.rs) or Demucs' `no_vocals`.
+fn stems_of(folders: &[PathBuf]) -> BTreeMap<String, PathBuf> {
+    let mut stems = BTreeMap::new();
+    for folder in folders {
+        for name in STEMS {
+            if let Some(path) = stem_in(folder, name) {
+                stems.entry(name.to_string()).or_insert(path);
             }
         }
-    }
-
-    None
-}
-
-pub fn find_sidecar_vocals(source_path: &Path) -> Option<PathBuf> {
-    let parent = source_path.parent()?;
-    let stem = source_path.file_stem()?;
-    let separated = parent.join("separated");
-    if !separated.is_dir() {
-        return None;
-    }
-
-    let entries = std::fs::read_dir(&separated).ok()?;
-    for entry in entries.flatten() {
-        let model_dir = entry.path();
-        if !model_dir.is_dir() {
-            continue;
-        }
-        let candidate = model_dir.join(stem).join(VOCALS_WAV);
-        if candidate.is_file() {
-            return Some(candidate);
+        if let Some(path) = music::path_in(folder).or_else(|| stem_in(folder, "no_vocals")) {
+            stems.entry("instrumental".to_string()).or_insert(path);
         }
     }
-
-    None
+    stems
 }
 
-pub fn find_existing_vocal_stem(
-    app_handle: &AppHandle,
-    file_path: &str,
-) -> Result<Option<PathBuf>, String> {
-    let source_path = normalize_source_path(file_path)?;
-    let cache_dir = vocal_stem_cache_dir(app_handle, &source_path)?;
+/// The song's stems already on disk. Nothing is separated here.
+pub fn existing_stems(app: &AppHandle, file_path: &str) -> Result<BTreeMap<String, PathBuf>, String> {
+    let source = normalize_source_path(file_path)?;
+    Ok(stems_of(&stem_dirs(&cache_dir(app, &source)?, &source)))
+}
 
-    if let Some(cached) = find_vocals_wav(&cache_dir) {
-        return Ok(Some(cached));
-    }
+/// Where the song's stems may be, those of the best model first. The cache has the usual
+/// model's in the song's folder and the best one's in another inside it.
+fn stem_dirs(cache: &Path, source: &Path) -> Vec<PathBuf> {
+    let (best, usual): (Vec<_>, Vec<_>) = sidecar_dirs(source).into_iter().partition(|folder| is_best(folder));
+    [vec![cache.join(BEST)], best, vec![cache.to_path_buf()], usual].concat()
+}
 
-    Ok(find_sidecar_vocals(&source_path))
+/// A folder of the best model: `{model}`, or `{model}/{song}`.
+fn is_best(folder: &Path) -> bool {
+    folder.ends_with(BEST) || folder.parent().is_some_and(|model| model.ends_with(BEST))
+}
+
+pub fn find_existing_vocal_stem(app: &AppHandle, file_path: &str) -> Result<Option<PathBuf>, String> {
+    Ok(existing_stems(app, file_path)?.remove("vocals"))
 }
 
 pub(crate) fn try_claim_job(key: &str) -> Result<JobGuard, String> {
@@ -212,11 +192,7 @@ async fn run_demucs_command(
     })
 }
 
-async fn run_demucs(out_dir: &Path, source_path: &Path) -> Result<(), String> {
-    run_demucs_with(&["--shifts=4", "--two-stems=vocals"], out_dir, source_path).await
-}
-
-/// Runs Demucs with the given options (e.g. `--two-stems=vocals`), trying the
+/// Runs Demucs with the given options (e.g. `--shifts=4`), trying the
 /// usual ways it is installed.
 pub(crate) async fn run_demucs_with(
     demucs_args: &[&str],
@@ -246,86 +222,161 @@ pub(crate) async fn run_demucs_with(
     ))
 }
 
-pub async fn separate_vocals(app_handle: &AppHandle, file_path: &str) -> Result<PathBuf, String> {
-    if let Some(existing) = find_existing_vocal_stem(app_handle, file_path)? {
-        return Ok(existing);
+/// The song's four stems, for the lyrics and the light cues, separating it if some are missing.
+/// `best`: by the best model, which takes some 4 times as long.
+pub async fn separate(app: &AppHandle, file_path: &str, best: bool) -> Result<BTreeMap<String, PathBuf>, String> {
+    let source = normalize_source_path(file_path)?;
+    let cache = cache_dir(app, &source)?;
+    let mut folders = stem_dirs(&cache, &source);
+    folders.retain(|folder| !best || is_best(folder));
+    let there = stems_of(&folders);
+    if STEMS.iter().all(|name| there.contains_key(*name)) {
+        return existing_stems(app, file_path);
     }
+    let (model, folder, part) = match best {
+        true => (BEST, cache.join(BEST), cache.with_extension("ft.part")),
+        false => (MODEL, cache.clone(), cache.with_extension("part")),
+    };
+    let _guard = try_claim_job(&folder.to_string_lossy())?;
 
-    let source_path = normalize_source_path(file_path)?;
-    let out_dir = vocal_stem_cache_dir(app_handle, &source_path)?;
-    std::fs::create_dir_all(&out_dir)
-        .map_err(|err| format!("Failed to create vocal stem cache: {err}"))?;
+    // in another folder until it's done: half of them must not look like all
+    let _ = std::fs::remove_dir_all(&part);
+    std::fs::create_dir_all(&part).map_err(|err| format!("Failed to create the stem cache: {err}"))?;
+    // clamp: by itself Demucs turns down a stem that clips, and they no longer add up to the song
+    let options =
+        ["-n", model, "--shifts=4", "--flac", "--clip-mode", "clamp", "--filename", "{stem}.{ext}"];
+    let done = match run_demucs_with(&options, &part, &source).await {
+        Ok(()) => keep(&part.join(model), &folder),
+        Err(err) => Err(err),
+    };
+    let _ = std::fs::remove_dir_all(&part);
+    done?;
+    existing_stems(app, file_path)
+}
 
-    let job_key = out_dir.to_string_lossy().to_string();
-    let _guard = try_claim_job(&job_key)?;
-
-    if let Some(existing) = find_vocals_wav(&out_dir) {
-        return Ok(existing);
+/// Moves the new stems to their folder, and takes away what they replace.
+fn keep(made: &Path, folder: &Path) -> Result<(), String> {
+    if let Some(missing) = STEMS.iter().find(|name| stem_in(made, name).is_none()) {
+        return Err(format!("Demucs finished but there is no {missing}"));
     }
-
-    run_demucs(&out_dir, &source_path).await?;
-
-    find_vocals_wav(&out_dir).ok_or_else(|| {
-        "Demucs finished but vocals.wav was not found in the output folder".to_string()
-    })
+    std::fs::create_dir_all(folder).map_err(|err| format!("Failed to create the stem cache: {err}"))?;
+    for path in STEMS.iter().filter_map(|name| stem_in(made, name)) {
+        let to = folder.join(path.file_name().unwrap_or_default());
+        // one that is playing can't be replaced, and is as good
+        if let Err(err) = std::fs::rename(&path, &to) {
+            if !to.is_file() {
+                return Err(format!("Failed to save {}: {err}", to.display()));
+            }
+        }
+    }
+    if let Some(two) = stem_in(folder, "no_vocals") {
+        let _ = std::fs::remove_file(two);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
-    use std::io::Write;
 
-    fn write_file(path: &Path) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).unwrap();
+    fn folder(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("lrcget-stems-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn touch(folder: &Path, names: &[&str]) {
+        fs::create_dir_all(folder).unwrap();
+        for name in names {
+            fs::write(folder.join(name), name).unwrap();
         }
-        let mut file = fs::File::create(path).unwrap();
-        file.write_all(b"vocals").unwrap();
     }
 
     #[test]
-    fn expected_cached_path_uses_htdemucs_vocals_wav() {
-        let out_dir = PathBuf::from("vocal-stems").join("abc");
-        assert_eq!(
-            expected_cached_vocals_path(&out_dir),
-            PathBuf::from("vocal-stems")
-                .join("abc")
-                .join("htdemucs")
-                .join("vocals.wav")
-        );
+    fn the_key_is_the_sound_and_not_the_tags() {
+        let root = folder("key");
+        let write = |name: &str, parts: &[&[u8]]| {
+            let path = root.join(name);
+            fs::write(&path, parts.concat()).unwrap();
+            sound_key(&path).unwrap()
+        };
+        let sound = [7u8; 400];
+        let plain = write("a.mp3", &[&sound]);
+        // an ID3v2 tag of 130 bytes before, and an ID3v1 one after
+        let mut last = [0u8; 128];
+        last[..3].copy_from_slice(b"TAG");
+        assert_eq!(write("b.mp3", &[b"ID3\x04\x00\x00\x00\x00\x01\x02", &[1; 130], &sound, &last]), plain);
+        assert_ne!(write("c.mp3", &[&sound, b"more"]), plain);
+
+        let flac = |md5: u8, tags: &[u8]| write("d.flac", &[b"fLaC", &[0; 22], &[md5; 16], tags]);
+        assert_eq!(flac(9, b"one"), flac(9, b"another, longer"));
+        assert_ne!(flac(9, b"one"), flac(8, b"one"));
+        assert_ne!(flac(0, b"one"), flac(0, b"two")); // no MD5 in it
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn find_vocals_wav_prefers_htdemucs_layout() {
-        let tmp =
-            std::env::temp_dir().join(format!("lrcget-vocal-stem-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        let expected = expected_cached_vocals_path(&tmp);
-        write_file(&expected);
-        let nested = tmp.join("other").join(VOCALS_WAV);
-        write_file(&nested);
+    fn four_stems_give_the_music_too_and_two_still_work() {
+        let root = folder("four");
+        let (mine, old) = (root.join("mine"), root.join("old"));
+        touch(&old, &["vocals.wav", "no_vocals.wav"]);
+        let stems = stems_of(&[mine.clone(), old.clone()]);
+        assert_eq!(stems["vocals"], old.join("vocals.wav"));
+        assert_eq!(stems["instrumental"], old.join("no_vocals.wav"));
 
-        assert_eq!(find_vocals_wav(&tmp), Some(expected));
-        let _ = fs::remove_dir_all(&tmp);
+        touch(&mine, &["vocals.flac", "drums.flac", "bass.flac", "other.flac"]);
+        let stems = stems_of(&[mine.clone(), old]);
+        assert_eq!(stems["vocals"], mine.join("vocals.flac"));
+        assert_eq!(stems["instrumental"], mine.join(music::MUSIC));
+        assert_eq!(stems.len(), 5);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn find_sidecar_vocals_looks_in_separated_model_folder() {
-        let tmp =
-            std::env::temp_dir().join(format!("lrcget-vocal-stem-sidecar-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
-        let source = tmp.join("song.mp3");
-        write_file(&source);
-        let vocals = tmp
-            .join("separated")
-            .join("htdemucs")
-            .join("song")
-            .join(VOCALS_WAV);
-        write_file(&vocals);
+    fn the_stems_the_user_made_are_found_beside_the_song() {
+        let root = folder("sidecar");
+        let made = root.join("separated").join("htdemucs").join("song");
+        touch(&made, &["vocals.wav"]);
+        assert_eq!(sidecar_dirs(&root.join("song.mp3")), vec![made]);
+        assert!(sidecar_dirs(&root.join("another.mp3")).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
 
-        assert_eq!(find_sidecar_vocals(&source), Some(vocals));
-        let _ = fs::remove_dir_all(&tmp);
+    #[test]
+    fn the_best_model_goes_first_wherever_it_is() {
+        let root = folder("best");
+        let (cache, song) = (root.join("cache"), root.join("song.mp3"));
+        let four = ["vocals.flac", "drums.flac", "bass.flac", "other.flac"];
+        touch(&cache, &four);
+        let separated = root.join("separated");
+        touch(&separated.join(MODEL).join("song"), &four);
+        let of = |name: &str| stems_of(&stem_dirs(&cache, &song))[name].clone();
+        assert_eq!(of("vocals"), cache.join("vocals.flac"));
+
+        let mine = separated.join(BEST).join("song");
+        touch(&mine, &four);
+        assert_eq!(of("drums"), mine.join("drums.flac"));
+        touch(&cache.join(BEST), &four);
+        assert_eq!(of("drums"), cache.join(BEST).join("drums.flac"));
+        assert_eq!(of("instrumental"), cache.join(BEST).join(music::MUSIC));
+        assert!(stem_in(&cache, "drums").is_some()); // the others are kept
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn four_stems_replace_two_and_nothing_is_kept_of_an_unfinished_one() {
+        let root = folder("keep");
+        let (made, kept) = (root.join("made"), root.join("kept"));
+        touch(&kept, &["vocals.flac", "no_vocals.flac"]);
+        touch(&made, &["vocals.flac", "drums.flac", "bass.flac"]);
+        assert!(keep(&made, &kept).is_err());
+        assert!(stem_in(&kept, "drums").is_none() && stem_in(&kept, "no_vocals").is_some());
+        touch(&made, &["other.flac"]);
+        keep(&made, &kept).unwrap();
+        assert!(STEMS.iter().all(|name| stem_in(&kept, name).is_some()));
+        assert!(stem_in(&kept, "no_vocals").is_none());
+        let _ = fs::remove_dir_all(&root);
     }
 }

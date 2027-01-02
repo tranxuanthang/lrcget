@@ -16,7 +16,6 @@ use crate::decoder;
 use crate::vocal_stem;
 
 const SETTINGS_FILE: &str = "light-cues.json";
-const STEMS: [&str; 4] = ["drums", "bass", "other", "vocals"];
 
 // ---------------------------------------------------------------- settings
 
@@ -143,93 +142,33 @@ pub fn marks(file_path: &str) -> Result<Option<CueMarks>, String> {
 
 // ---------------------------------------------------------------- stems
 
-fn stems_cache_dir(app: &AppHandle, source: &Path) -> Result<PathBuf, String> {
-    let root = app
-        .path()
-        .app_cache_dir()
-        .map_err(|err| format!("Failed to resolve app cache directory: {err}"))?;
-    Ok(root.join("cue-stems").join(vocal_stem::cache_key(source)))
-}
-
-fn find_stem(root: &Path, name: &str, depth: u32) -> Option<PathBuf> {
-    if depth > 4 || !root.is_dir() {
-        return None;
-    }
-    let wanted = format!("{name}.wav");
-    for entry in std::fs::read_dir(root).ok()?.flatten() {
-        let path = entry.path();
-        if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some(wanted.as_str()) {
-            return Some(path);
-        }
-        if path.is_dir() {
-            if let Some(found) = find_stem(&path, name, depth + 1) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
 /// Path of one Demucs stem (drums, bass, other, vocals), separating the song
-/// into all four on first use. Results are cached per file.
+/// into all four on first use (vocal_stem.rs).
 pub async fn stem(app: &AppHandle, file_path: &str, name: &str) -> Result<PathBuf, String> {
-    if !STEMS.contains(&name) {
+    if !vocal_stem::STEMS.contains(&name) {
         return Err(format!("Unknown stem: {name}"));
     }
-
-    // the lyrics editor may already have a (higher quality) vocal stem
-    if name == "vocals" {
-        if let Some(existing) = vocal_stem::find_existing_vocal_stem(app, file_path)? {
-            return Ok(existing);
-        }
-    }
-
-    let source = vocal_stem::normalize_source_path(file_path)?;
-    let out_dir = stems_cache_dir(app, &source)?;
-    if let Some(found) = find_stem(&out_dir, name, 0) {
+    if let Some(found) = vocal_stem::existing_stems(app, file_path)?.remove(name) {
         return Ok(found);
     }
-
-    std::fs::create_dir_all(&out_dir).map_err(|err| format!("Failed to create stem cache: {err}"))?;
-    let _guard = vocal_stem::try_claim_job(&out_dir.to_string_lossy())?;
-    if let Some(found) = find_stem(&out_dir, name, 0) {
-        return Ok(found);
-    }
-
-    vocal_stem::run_demucs_with(&["-n", "htdemucs"], &out_dir, &source).await?;
-    find_stem(&out_dir, name, 0)
-        .ok_or_else(|| format!("Demucs finished but {name}.wav was not found"))
+    vocal_stem::separate(app, file_path, false)
+        .await?
+        .remove(name)
+        .ok_or_else(|| format!("Demucs finished but there is no {name}"))
 }
 
-/// Stems already on disk for the song, by name: `drums`, `bass`, `other`,
-/// `vocals` (4-stem separation) and `vocals` / `instrumental` from the lyrics
-/// editor's 2-stem separation. Nothing is separated here.
+fn as_text(stems: BTreeMap<String, PathBuf>) -> BTreeMap<String, String> {
+    stems.into_iter().map(|(name, path)| (name, path.to_string_lossy().into_owned())).collect()
+}
+
+/// The stems already on disk, by name. Nothing is separated here.
 pub fn existing_stems(app: &AppHandle, file_path: &str) -> Result<BTreeMap<String, String>, String> {
-    let mut stems = BTreeMap::new();
-    let as_string = |path: PathBuf| path.to_string_lossy().into_owned();
-
-    if let Some(vocals) = vocal_stem::find_existing_vocal_stem(app, file_path)? {
-        let no_vocals = vocals.with_file_name("no_vocals.wav");
-        if no_vocals.is_file() {
-            stems.insert("instrumental".to_string(), as_string(no_vocals));
-        }
-        stems.insert("vocals".to_string(), as_string(vocals));
-    }
-
-    let source = vocal_stem::normalize_source_path(file_path)?;
-    let out_dir = stems_cache_dir(app, &source)?;
-    for name in STEMS {
-        if let Some(path) = find_stem(&out_dir, name, 0) {
-            stems.entry(name.to_string()).or_insert_with(|| as_string(path));
-        }
-    }
-    Ok(stems)
+    vocal_stem::existing_stems(app, file_path).map(as_text)
 }
 
-/// Runs the 4-stem separation (if not done yet) and returns all stems.
-pub async fn separate_all(app: &AppHandle, file_path: &str) -> Result<BTreeMap<String, String>, String> {
-    stem(app, file_path, "drums").await?;
-    existing_stems(app, file_path)
+/// Separates the song (if not done yet), `best`: by the slow model, and returns all its stems.
+pub async fn separate_all(app: &AppHandle, file_path: &str, best: bool) -> Result<BTreeMap<String, String>, String> {
+    vocal_stem::separate(app, file_path, best).await.map(as_text)
 }
 
 // ---------------------------------------------------------------- beats

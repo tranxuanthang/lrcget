@@ -12,6 +12,7 @@ pub mod cue_align;
 pub mod cue_preview;
 pub mod lrclib;
 pub mod lyricsfile;
+pub mod music;
 pub mod parser;
 pub mod persistent_entities;
 pub mod player;
@@ -1686,24 +1687,6 @@ async fn segment_words(text: String) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-async fn get_vocal_stem(
-    file_path: String,
-    app_handle: AppHandle,
-) -> Result<Option<String>, String> {
-    Ok(
-        vocal_stem::find_existing_vocal_stem(&app_handle, &file_path)?
-            .map(|path| path.to_string_lossy().into_owned()),
-    )
-}
-
-#[tauri::command]
-async fn separate_vocals(file_path: String, app_handle: AppHandle) -> Result<String, String> {
-    vocal_stem::separate_vocals(&app_handle, &file_path)
-        .await
-        .map(|path| path.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
 fn get_light_cues_folder(app_handle: AppHandle) -> Option<String> {
     light_cues::get_folder(&app_handle)
 }
@@ -1758,7 +1741,7 @@ fn get_cue_preview_status() -> cue_preview::PreviewStatus {
     cue_preview::status()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_cue_stems(
     file_path: String,
     app_handle: AppHandle,
@@ -1769,9 +1752,10 @@ fn get_cue_stems(
 #[tauri::command]
 async fn separate_cue_stems(
     file_path: String,
+    best: Option<bool>,
     app_handle: AppHandle,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
-    light_cues::separate_all(&app_handle, &file_path).await
+    light_cues::separate_all(&app_handle, &file_path, best.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -1985,8 +1969,6 @@ async fn main() {
             refresh_lrclib_lyricsfile,
             read_text_file,
             segment_words,
-            get_vocal_stem,
-            separate_vocals,
             get_light_cues_folder,
             set_light_cues_folder,
             load_light_cues,

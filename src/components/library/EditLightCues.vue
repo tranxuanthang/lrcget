@@ -77,10 +77,21 @@
         :class="isSeparating ? 'button-disabled' : 'button-normal'"
         :disabled="isSeparating"
         title="Separate the song into drums, bass, vocals and other with Demucs"
-        @click="generateStems"
+        @click="generateStems()"
       >
         <CallSplit class="mr-1" :class="{ 'animate-pulse': isSeparating }" />
         {{ isSeparating ? 'Generating stems…' : 'Generate stems' }}
+      </button>
+      <button
+        v-if="!hasBestStems"
+        class="button text-sm h-8 px-4 rounded-full ml-1"
+        :class="isSeparating ? 'button-disabled' : 'button-normal'"
+        :disabled="isSeparating"
+        title="Generate the best quality stems (htdemucs_ft). It's slow: run it while you are AFK"
+        @click="generateBest"
+      >
+        <StarFourPoints class="mr-1" :class="{ 'animate-pulse': isSeparating }" />
+        Best stems
       </button>
       <button
         class="button button-normal p-1.5 rounded-full text-sm h-8 w-8 ml-1"
@@ -313,12 +324,14 @@ import {
   heldBeat,
   recordBeat,
 } from '@/components/library/light-cues/recordedBeats.js'
+import { areBest, confirmBest } from '@/utils/bestStems.js'
 import { usePlayer } from '@/composables/player.js'
 import { useGlobalState } from '@/composables/global-state.js'
 import CueStemButtons from '@/components/library/light-cues/CueStemButtons.vue'
 import ContentSave from '~icons/mdi/content-save'
 import FolderMusic from '~icons/mdi/folder-music'
 import CallSplit from '~icons/mdi/call-split'
+import StarFourPoints from '~icons/mdi/star-four-points'
 import Keyboard from '~icons/mdi/keyboard'
 import AutoFix from '~icons/mdi/auto-fix'
 import Magnet from '~icons/mdi/magnet'
@@ -418,6 +431,7 @@ const availableStems = computed(() => {
   return result
 })
 const hasFourStems = computed(() => ['drums', 'bass', 'other'].every(name => stems.value[name]))
+const hasBestStems = computed(() => areBest(stems.value))
 
 const playbackSource = computed(() => {
   const track = props.track
@@ -487,14 +501,17 @@ const refreshStems = async () => {
   if (audioStem.value !== 'song' && !stems.value[audioStem.value]) audioStem.value = 'song'
 }
 
-const generateStems = async () => {
+const generateStems = async ({ best = false } = {}) => {
   if (!props.track?.file_path || isSeparating.value) return
   isSeparating.value = true
-  const toastId = toast.info('Generating stems with Demucs… this can take several minutes.', {
-    timeout: false,
-  })
+  const toastId = toast.info(
+    best
+      ? 'Generating the best quality stems… this takes a while. You can go AFK.'
+      : 'Generating stems with Demucs… this can take several minutes.',
+    { timeout: false }
+  )
   try {
-    stems.value = await invoke('separate_cue_stems', { filePath: props.track.file_path })
+    stems.value = await invoke('separate_cue_stems', { filePath: props.track.file_path, best })
     guessWhenHeard = true
     toast.success('Stems ready')
   } catch (error) {
@@ -503,6 +520,10 @@ const generateStems = async () => {
     toast.dismiss(toastId)
     isSeparating.value = false
   }
+}
+
+const generateBest = async () => {
+  if (await confirmBest()) await generateStems({ best: true })
 }
 
 // switching the audio keeps the position (like the lyrics editor's "Only vocals")

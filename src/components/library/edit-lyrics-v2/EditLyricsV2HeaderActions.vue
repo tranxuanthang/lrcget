@@ -141,6 +141,22 @@
         </div>
       </template>
     </VTooltip>
+
+    <VTooltip v-if="canSeparateVocals && !hasBestStems" theme="lrcget-tooltip">
+      <button
+        class="button text-sm px-3 py-1.5 h-8 rounded-full inline-flex items-center justify-center"
+        :class="isSeparatingVocals ? 'button-disabled' : 'button-normal'"
+        :disabled="isSeparatingVocals"
+        aria-label="Best quality stems"
+        @click="emit('separate-best')"
+      >
+        <StarFourPoints class="text-base" />
+      </button>
+
+      <template #popper>
+        <div class="text-xs font-bold">Best quality stems (htdemucs_ft): slow, run it while AFK</div>
+      </template>
+    </VTooltip>
   </div>
 </template>
 
@@ -150,6 +166,7 @@ import ChevronDown from '~icons/mdi/chevron-down'
 import ContentSave from '~icons/mdi/content-save'
 import Bug from '~icons/mdi/bug'
 import AccountVoice from '~icons/mdi/account-voice'
+import StarFourPoints from '~icons/mdi/star-four-points'
 import Loading from '~icons/mdi/loading'
 import CheckboxButton from '@/components/common/CheckboxButton.vue'
 import { invoke } from '@tauri-apps/api/core'
@@ -179,6 +196,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  hasBestStems: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 const emit = defineEmits([
@@ -187,6 +208,7 @@ const emit = defineEmits([
   'export',
   'debug',
   'separate-vocals',
+  'separate-best',
   'update:writeYamlAtSave',
 ])
 
@@ -225,15 +247,15 @@ const handleExportClick = () => {
 
 const vocalStemTooltip = computed(() => {
   if (props.isSeparatingVocals) {
-    return 'Separating vocals…'
+    return 'Separating the stems…'
   }
   if (!props.canSeparateVocals) {
     return 'No audio file to separate'
   }
   if (props.hasVocalStem) {
-    return 'Vocal stem ready'
+    return props.hasBestStems ? 'Stems ready (htdemucs_ft)' : 'Stems ready'
   }
-  return 'Separate vocals with Demucs'
+  return 'Separate voice and music with Demucs (the light cues use the same stems)'
 })
 </script>
 

@@ -13,13 +13,15 @@
         :is-exporting="isExporting"
         :can-separate-vocals="canSeparateVocals"
         :is-separating-vocals="isSeparating"
-        :has-vocal-stem="hasVocalStem"
+        :has-vocal-stem="hasVocalStem && hasMusicStem"
         v-model:write-yaml-at-save="writeYamlAtSave"
         @save="saveLyrics"
         @save-and-publish="saveAndPublish"
         @export="exportLyrics"
         @debug="openDebugModal"
-        @separate-vocals="separateVocals"
+        :has-best-stems="hasBestStems"
+        @separate-vocals="separateVocals()"
+        @separate-best="separateBest"
       />
     </template>
 
@@ -33,7 +35,7 @@
           Song
         </button>
         <button
-          class="button text-sm h-8 px-4 rounded-r-full rounded-l-none"
+          class="button text-sm h-8 px-4 rounded-none"
           :class="
             !hasVocalStem
               ? 'button-disabled'
@@ -42,9 +44,25 @@
                 : 'button-normal'
           "
           :disabled="!hasVocalStem || isRecording"
+          title="Only the voice"
           @click="setAudioMode('vocals')"
         >
-          Only vocals
+          Vocals
+        </button>
+        <button
+          class="button text-sm h-8 px-4 rounded-r-full rounded-l-none"
+          :class="
+            !hasMusicStem
+              ? 'button-disabled'
+              : audioMode === 'music'
+                ? 'button-primary'
+                : 'button-normal'
+          "
+          :disabled="!hasMusicStem || isRecording"
+          title="Only the music: drums, bass and the rest"
+          @click="setAudioMode('music')"
+        >
+          Music
         </button>
       </div>
 
@@ -374,10 +392,13 @@ const {
   isSeparating,
   canSeparateVocals,
   hasVocalStem,
+  hasMusicStem,
+  hasBestStems,
   playbackSource,
   spectrogramFilePath,
   refreshVocalStem,
   separateVocals,
+  separateBest,
   setAudioMode,
 } = useEditLyricsV2VocalStem({
   audioSource: audioSourceRef,
