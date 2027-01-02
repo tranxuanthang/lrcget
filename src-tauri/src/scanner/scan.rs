@@ -63,6 +63,8 @@ pub fn scan_library(
 
         for item in glob(&pattern)? {
             match item {
+                // the stems Demucs leaves beside the songs
+                Ok(entry) if crate::vocal_stem::is_stem(entry.path()) => {}
                 Ok(entry) => {
                     batch.push(entry);
                     total_files += 1;

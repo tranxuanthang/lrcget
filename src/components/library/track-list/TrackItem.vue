@@ -216,6 +216,7 @@ watch([track, lightCuesVersion], async ([current], [previous]) => {
   if (!current) return
   const version = lightCuesVersion.value
   const result = await invoke('has_light_cues', {
+    filePath: current.file_path,
     artist: current.artist_name,
     title: current.title,
   })

@@ -1687,22 +1687,13 @@ async fn segment_words(text: String) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-fn get_light_cues_folder(app_handle: AppHandle) -> Option<String> {
-    light_cues::get_folder(&app_handle)
-}
-
-#[tauri::command]
-fn set_light_cues_folder(folder: Option<String>, app_handle: AppHandle) -> Result<(), String> {
-    light_cues::set_folder(&app_handle, folder)
-}
-
-#[tauri::command]
 fn load_light_cues(
+    file_path: String,
     artist: String,
     title: String,
     app_handle: AppHandle,
 ) -> Result<Option<String>, String> {
-    light_cues::load(&app_handle, &artist, &title)
+    light_cues::load(&app_handle, &file_path, &artist, &title)
 }
 
 #[tauri::command(async)]
@@ -1711,18 +1702,18 @@ fn get_cue_marks(file_path: String) -> Result<Option<light_cues::CueMarks>, Stri
 }
 
 #[tauri::command(async)]
-fn has_light_cues(artist: String, title: String, app_handle: AppHandle) -> bool {
-    light_cues::has_cues(&app_handle, &artist, &title)
+fn has_light_cues(file_path: String, artist: String, title: String, app_handle: AppHandle) -> bool {
+    light_cues::has_cues(&app_handle, &file_path, &artist, &title)
 }
 
 #[tauri::command]
 fn save_light_cues(
+    file_path: String,
     artist: String,
     title: String,
     content: String,
-    app_handle: AppHandle,
 ) -> Result<String, String> {
-    light_cues::save(&app_handle, &artist, &title, &content)
+    light_cues::save(&file_path, &artist, &title, &content)
 }
 
 #[tauri::command]
@@ -1969,8 +1960,6 @@ async fn main() {
             refresh_lrclib_lyricsfile,
             read_text_file,
             segment_words,
-            get_light_cues_folder,
-            set_light_cues_folder,
             load_light_cues,
             has_light_cues,
             get_cue_marks,

@@ -10,24 +10,11 @@
     <template #titleLeft>
       <div class="flex items-center gap-2">
         <button
-          class="button text-sm h-8 px-4 rounded-full"
-          :class="folder ? 'button-primary' : 'button-disabled'"
-          :disabled="!folder"
-          :title="folder ? `Save to ${folder} (Ctrl+S)` : 'Choose a cues folder first'"
+          class="button button-primary text-sm h-8 px-4 rounded-full"
+          title='Save in the folder "light cues", next to the song (Ctrl+S)'
           @click="save"
         >
           <ContentSave class="mr-1" /> Save<span v-if="dirty">*</span>
-        </button>
-        <button
-          class="button button-normal p-1.5 rounded-full text-sm h-8 w-8"
-          :title="
-            folder
-              ? `Cues folder: ${folder} (click to change)`
-              : 'Choose the cues folder (the youtube-music plugin\'s)'
-          "
-          @click="chooseFolder"
-        >
-          <FolderMusic class="text-base" :class="{ 'text-amber-500': !folder }" />
         </button>
       </div>
     </template>
@@ -291,7 +278,7 @@
 <script setup>
 import { computed, markRaw, onMounted, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { open, ask } from '@tauri-apps/plugin-dialog'
+import { ask } from '@tauri-apps/plugin-dialog'
 import { useToast } from 'vue-toastification'
 import BaseModal from '@/components/common/BaseModal.vue'
 import EditLyricsV2PlayerBar from '@/components/library/edit-lyrics-v2/EditLyricsV2PlayerBar.vue'
@@ -329,7 +316,6 @@ import { usePlayer } from '@/composables/player.js'
 import { useGlobalState } from '@/composables/global-state.js'
 import CueStemButtons from '@/components/library/light-cues/CueStemButtons.vue'
 import ContentSave from '~icons/mdi/content-save'
-import FolderMusic from '~icons/mdi/folder-music'
 import CallSplit from '~icons/mdi/call-split'
 import StarFourPoints from '~icons/mdi/star-four-points'
 import Keyboard from '~icons/mdi/keyboard'
@@ -385,7 +371,6 @@ const {
 } = usePlayer()
 const { disableHotkey, enableHotkey } = useGlobalState()
 
-const folder = ref(null)
 const sections = ref([])
 const extra = ref({}) // fields of a loaded file this editor doesn't edit (videoIds, offset...)
 const selectedIndex = ref(-1)
@@ -1620,17 +1605,17 @@ watch(
 // ---------------------------------------------------------------- load / save
 
 const load = async () => {
-  folder.value = await invoke('get_light_cues_folder')
   sections.value = []
   extra.value = {}
   recorded.value = []
   recordOrder = []
   undo.value = null
   selectedIndex.value = -1
-  if (!folder.value || !props.track) return
+  if (!props.track) return
 
   try {
     const text = await invoke('load_light_cues', {
+      filePath: props.track.file_path,
       artist: props.track.artist_name,
       title: props.track.title,
     })
@@ -1675,24 +1660,8 @@ const loadMarks = async () => {
   }
 }
 
-const chooseFolder = async () => {
-  const chosen = await open({
-    directory: true,
-    multiple: false,
-    defaultPath: folder.value || undefined,
-  })
-  if (!chosen) return
-  await invoke('set_light_cues_folder', { folder: chosen })
-  notifyLightCuesChanged()
-  if (dirty.value || sections.value.length || recorded.value.length) {
-    folder.value = chosen // keep what's being edited
-  } else {
-    await load()
-  }
-}
-
 const save = async () => {
-  if (!props.track || !folder.value) return
+  if (!props.track) return
   sortSections()
   const unfinished = sections.value.filter(s => !Number.isFinite(s.end))
   if (unfinished.length)
@@ -1725,6 +1694,7 @@ const save = async () => {
   }
   try {
     const path = await invoke('save_light_cues', {
+      filePath: props.track.file_path,
       artist: props.track.artist_name,
       title: props.track.title,
       content: JSON.stringify(data),

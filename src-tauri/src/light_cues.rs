@@ -1,9 +1,9 @@
 //! Light cues: per-song beat sequences for HyperHDR (played back by the
 //! youtube-music "light-cues" plugin).
 //!
-//! A cue file is JSON (`{artist} - {title}.json` in the user's cues folder):
+//! A cue file is JSON (`{artist} - {title}.json` in the folder `light cues` beside the song):
 //! override sections with the beats that should flash inside them. This module
-//! stores the folder setting, loads/saves the files, separates the song into
+//! loads/saves the files, separates the song into
 //! Demucs stems and detects beats (onsets) in one stem for a section.
 
 use std::collections::BTreeMap;
@@ -16,10 +16,13 @@ use crate::decoder;
 use crate::vocal_stem;
 
 const SETTINGS_FILE: &str = "light-cues.json";
+/// The folder of the cues, in the one of the song: they go with the songs when those are copied.
+const FOLDER: &str = "light cues";
 
 // ---------------------------------------------------------------- settings
 
-#[derive(Default, Serialize, Deserialize)]
+/// From when the cues of all the songs went to one folder the user chose.
+#[derive(Default, Deserialize)]
 struct Settings {
     folder: Option<String>,
 }
@@ -40,18 +43,9 @@ fn read_settings(app: &AppHandle) -> Settings {
         .unwrap_or_default()
 }
 
-pub fn get_folder(app: &AppHandle) -> Option<String> {
-    read_settings(app).folder.filter(|folder| !folder.is_empty())
-}
-
-pub fn set_folder(app: &AppHandle, folder: Option<String>) -> Result<(), String> {
-    let path = settings_path(app)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-    }
-    let settings = Settings { folder };
-    let text = serde_json::to_string_pretty(&settings).map_err(|err| err.to_string())?;
-    std::fs::write(path, text).map_err(|err| format!("Failed to save settings: {err}"))
+/// That folder: only read, for the songs without a file beside them.
+fn old_folder(app: &AppHandle) -> Option<PathBuf> {
+    read_settings(app).folder.filter(|folder| !folder.is_empty()).map(PathBuf::from)
 }
 
 // ---------------------------------------------------------------- cue files
@@ -71,25 +65,30 @@ pub fn file_name(artist: &str, title: &str) -> String {
     format!("{}.json", if cleaned.is_empty() { "untitled" } else { cleaned })
 }
 
-fn cue_path(app: &AppHandle, artist: &str, title: &str) -> Result<PathBuf, String> {
-    let folder = get_folder(app).ok_or("Choose a cues folder first")?;
-    Ok(Path::new(&folder).join(file_name(artist, title)))
+/// Where the song's cues are saved.
+fn cue_path(file_path: &str, artist: &str, title: &str) -> PathBuf {
+    Path::new(file_path).with_file_name(FOLDER).join(file_name(artist, title))
+}
+
+/// The song's cue file: the one beside it, or else the one in the folder from before.
+fn find(old: Option<PathBuf>, file_path: &str, artist: &str, title: &str) -> Option<PathBuf> {
+    let old = old.map(|folder| folder.join(file_name(artist, title)));
+    [Some(cue_path(file_path, artist, title)), old].into_iter().flatten().find(|path| path.is_file())
 }
 
 /// The raw JSON of the song's cue file, or None if there is none yet.
-pub fn load(app: &AppHandle, artist: &str, title: &str) -> Result<Option<String>, String> {
-    let path = cue_path(app, artist, title)?;
-    if !path.is_file() {
+pub fn load(app: &AppHandle, file_path: &str, artist: &str, title: &str) -> Result<Option<String>, String> {
+    let Some(path) = find(old_folder(app), file_path, artist, title) else {
         return Ok(None);
-    }
+    };
     std::fs::read_to_string(&path)
         .map(Some)
         .map_err(|err| format!("Failed to read {}: {err}", path.display()))
 }
 
 /// Whether the song has a cue file with at least one section.
-pub fn has_cues(app: &AppHandle, artist: &str, title: &str) -> bool {
-    load(app, artist, title)
+pub fn has_cues(app: &AppHandle, file_path: &str, artist: &str, title: &str) -> bool {
+    load(app, file_path, artist, title)
         .ok()
         .flatten()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -98,10 +97,10 @@ pub fn has_cues(app: &AppHandle, artist: &str, title: &str) -> bool {
 }
 
 /// Writes the cue file (pretty-printed) and returns its path.
-pub fn save(app: &AppHandle, artist: &str, title: &str, content: &str) -> Result<String, String> {
+pub fn save(file_path: &str, artist: &str, title: &str, content: &str) -> Result<String, String> {
     let value: serde_json::Value =
         serde_json::from_str(content).map_err(|err| format!("Invalid cue JSON: {err}"))?;
-    let path = cue_path(app, artist, title)?;
+    let path = cue_path(file_path, artist, title);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
@@ -385,6 +384,23 @@ mod tests {
     fn file_name_replaces_forbidden_characters() {
         assert_eq!(file_name("AC/DC", "T.N.T.?"), "AC_DC - T.N.T._.json");
         assert_eq!(file_name(" ", " "), "-.json");
+    }
+
+    #[test]
+    fn cues_are_saved_beside_the_song_and_the_old_folder_is_only_read() {
+        let root = std::env::temp_dir().join(format!("lrcget-cues-{}", std::process::id()));
+        let old = root.join("old");
+        std::fs::create_dir_all(&old).unwrap();
+        let song = root.join("music").join("x.flac").to_string_lossy().into_owned();
+        let found = || find(Some(old.clone()), &song, "A", "B");
+        assert_eq!(found(), None);
+        std::fs::write(old.join("A - B.json"), "{}").unwrap();
+        assert_eq!(found(), Some(old.join("A - B.json")));
+        let mine = root.join("music").join("light cues").join("A - B.json");
+        assert_eq!(save(&song, "A", "B", r#"{"sections": []}"#), Ok(mine.to_string_lossy().into_owned()));
+        assert_eq!(found(), Some(mine));
+        assert_eq!(std::fs::read_to_string(old.join("A - B.json")).unwrap(), "{}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

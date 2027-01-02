@@ -13,6 +13,10 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 const MODEL: &str = "htdemucs";
 const BEST: &str = "htdemucs_ft";
 pub(crate) const STEMS: [&str; 4] = ["drums", "bass", "other", "vocals"];
+/// Demucs' folder for what it makes, in the one of the song.
+const SEPARATED: &str = "separated";
+/// In a folder of stems: the sound (`sound_key`) they come from.
+const SOUND_FILE: &str = "song.txt";
 
 pub(crate) struct JobGuard(String);
 
@@ -68,6 +72,7 @@ pub(crate) fn sound_key(path: &Path) -> std::io::Result<String> {
     Ok(format!("{:016x}-{}", xxh3_64(sound), sound.len()))
 }
 
+/// Where the stems were kept before they went beside the song; those still there are used.
 fn cache_dir(app: &AppHandle, source: &Path) -> Result<PathBuf, String> {
     let root = app
         .path()
@@ -82,10 +87,31 @@ pub(crate) fn stem_in(folder: &Path, name: &str) -> Option<PathBuf> {
     ["flac", "wav"].iter().map(|kind| folder.join(format!("{name}.{kind}"))).find(|path| path.is_file())
 }
 
-/// `{song folder}/separated/{model}/{song}`, where Demucs leaves them when the user runs it.
+/// `{song folder}/separated/{model}/{song}`: where Demucs leaves them when it's run in the
+/// song's folder, and where they are kept, so they go with the songs when those are copied.
+fn beside(source: &Path, model: &str) -> Result<PathBuf, String> {
+    match (source.parent(), source.file_stem()) {
+        (Some(parent), Some(stem)) => Ok(parent.join(SEPARATED).join(model).join(stem)),
+        _ => Err(format!("{} has no folder", source.display())),
+    }
+}
+
+/// Whether the stems are from this sound and not from another version of the song that had its
+/// name. Those the user made don't say it, and are trusted.
+fn are_of(folder: &Path, key: &str) -> bool {
+    std::fs::read_to_string(folder.join(SOUND_FILE)).map_or(true, |text| text.trim() == key)
+}
+
+/// Whether an audio file is one of Demucs' stems, and not a song for the library.
+pub(crate) fn is_stem(path: &Path) -> bool {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    (STEMS.contains(&&*name) || name.starts_with("no_") || name == "guitar" || name == "piano")
+        && path.ancestors().skip(1).any(|folder| folder.file_name().is_some_and(|name| name == SEPARATED))
+}
+
 fn sidecar_dirs(source: &Path) -> Vec<PathBuf> {
     let (Some(parent), Some(stem)) = (source.parent(), source.file_stem()) else { return Vec::new() };
-    let Ok(models) = std::fs::read_dir(parent.join("separated")) else { return Vec::new() };
+    let Ok(models) = std::fs::read_dir(parent.join(SEPARATED)) else { return Vec::new() };
     models.flatten().map(|model| model.path().join(stem)).filter(|folder| folder.is_dir()).collect()
 }
 
@@ -112,11 +138,15 @@ pub fn existing_stems(app: &AppHandle, file_path: &str) -> Result<BTreeMap<Strin
     Ok(stems_of(&stem_dirs(&cache_dir(app, &source)?, &source)))
 }
 
-/// Where the song's stems may be, those of the best model first. The cache has the usual
-/// model's in the song's folder and the best one's in another inside it.
+/// Where the song's stems may be, those of the best model first and those beside the song before
+/// the cache's. The cache (its name is the song's `sound_key`) has the usual model's in the song's
+/// folder and the best one's in another inside it.
 fn stem_dirs(cache: &Path, source: &Path) -> Vec<PathBuf> {
-    let (best, usual): (Vec<_>, Vec<_>) = sidecar_dirs(source).into_iter().partition(|folder| is_best(folder));
-    [vec![cache.join(BEST)], best, vec![cache.to_path_buf()], usual].concat()
+    let key = cache.file_name().unwrap_or_default().to_string_lossy();
+    let mut found = sidecar_dirs(source);
+    found.retain(|folder| are_of(folder, &key));
+    let (best, usual): (Vec<_>, Vec<_>) = found.into_iter().partition(|folder| is_best(folder));
+    [best, vec![cache.join(BEST)], usual, vec![cache.to_path_buf()]].concat()
 }
 
 /// A folder of the best model: `{model}`, or `{model}/{song}`.
@@ -233,20 +263,22 @@ pub async fn separate(app: &AppHandle, file_path: &str, best: bool) -> Result<BT
     if STEMS.iter().all(|name| there.contains_key(*name)) {
         return existing_stems(app, file_path);
     }
-    let (model, folder, part) = match best {
-        true => (BEST, cache.join(BEST), cache.with_extension("ft.part")),
-        false => (MODEL, cache.clone(), cache.with_extension("part")),
-    };
+    let model = if best { BEST } else { MODEL };
+    let folder = beside(&source, model)?;
+    let mut part = folder.clone().into_os_string();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let key = cache.file_name().unwrap_or_default().to_string_lossy();
     let _guard = try_claim_job(&folder.to_string_lossy())?;
 
     // in another folder until it's done: half of them must not look like all
     let _ = std::fs::remove_dir_all(&part);
-    std::fs::create_dir_all(&part).map_err(|err| format!("Failed to create the stem cache: {err}"))?;
+    std::fs::create_dir_all(&part).map_err(|err| format!("Failed to create {}: {err}", part.display()))?;
     // clamp: by itself Demucs turns down a stem that clips, and they no longer add up to the song
     let options =
         ["-n", model, "--shifts=4", "--flac", "--clip-mode", "clamp", "--filename", "{stem}.{ext}"];
     let done = match run_demucs_with(&options, &part, &source).await {
-        Ok(()) => keep(&part.join(model), &folder),
+        Ok(()) => keep(&part.join(model), &folder, &key),
         Err(err) => Err(err),
     };
     let _ = std::fs::remove_dir_all(&part);
@@ -255,16 +287,17 @@ pub async fn separate(app: &AppHandle, file_path: &str, best: bool) -> Result<BT
 }
 
 /// Moves the new stems to their folder, and takes away what they replace.
-fn keep(made: &Path, folder: &Path) -> Result<(), String> {
+fn keep(made: &Path, folder: &Path, key: &str) -> Result<(), String> {
     if let Some(missing) = STEMS.iter().find(|name| stem_in(made, name).is_none()) {
         return Err(format!("Demucs finished but there is no {missing}"));
     }
-    std::fs::create_dir_all(folder).map_err(|err| format!("Failed to create the stem cache: {err}"))?;
+    std::fs::create_dir_all(folder).map_err(|err| format!("Failed to create {}: {err}", folder.display()))?;
+    let same = are_of(folder, key);
     for path in STEMS.iter().filter_map(|name| stem_in(made, name)) {
         let to = folder.join(path.file_name().unwrap_or_default());
-        // one that is playing can't be replaced, and is as good
+        // one that is playing can't be replaced, and is as good if it's from the same sound
         if let Err(err) = std::fs::rename(&path, &to) {
-            if !to.is_file() {
+            if !same || !to.is_file() {
                 return Err(format!("Failed to save {}: {err}", to.display()));
             }
         }
@@ -272,7 +305,8 @@ fn keep(made: &Path, folder: &Path) -> Result<(), String> {
     if let Some(two) = stem_in(folder, "no_vocals") {
         let _ = std::fs::remove_file(two);
     }
-    Ok(())
+    let sound = folder.join(SOUND_FILE);
+    std::fs::write(&sound, key).map_err(|err| format!("Failed to save {}: {err}", sound.display()))
 }
 
 #[cfg(test)]
@@ -353,16 +387,41 @@ mod tests {
         let separated = root.join("separated");
         touch(&separated.join(MODEL).join("song"), &four);
         let of = |name: &str| stems_of(&stem_dirs(&cache, &song))[name].clone();
-        assert_eq!(of("vocals"), cache.join("vocals.flac"));
+        assert_eq!(of("vocals"), separated.join(MODEL).join("song").join("vocals.flac"));
+        touch(&cache.join(BEST), &four);
+        assert_eq!(of("drums"), cache.join(BEST).join("drums.flac"));
 
         let mine = separated.join(BEST).join("song");
         touch(&mine, &four);
         assert_eq!(of("drums"), mine.join("drums.flac"));
-        touch(&cache.join(BEST), &four);
-        assert_eq!(of("drums"), cache.join(BEST).join("drums.flac"));
-        assert_eq!(of("instrumental"), cache.join(BEST).join(music::MUSIC));
+        assert_eq!(of("instrumental"), mine.join(music::MUSIC));
         assert!(stem_in(&cache, "drums").is_some()); // the others are kept
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stems_of_another_version_of_the_song_are_not_used() {
+        let root = folder("version");
+        let (cache, song) = (root.join("flac-1"), root.join("M.I.A. - song.v2.flac"));
+        let mine = beside(&song, MODEL).unwrap();
+        assert_eq!(mine, root.join("separated").join(MODEL).join("M.I.A. - song.v2"));
+        touch(&mine, &["vocals.flac"]);
+        assert!(stem_dirs(&cache, &song).contains(&mine)); // the user's own
+        fs::write(mine.join(SOUND_FILE), "flac-1\r\n").unwrap();
+        assert!(stem_dirs(&cache, &song).contains(&mine));
+        fs::write(mine.join(SOUND_FILE), "flac-2").unwrap();
+        assert!(!stem_dirs(&cache, &song).contains(&mine));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stems_are_not_songs_of_the_library() {
+        let stem = |path: &str| is_stem(Path::new(path));
+        assert!(stem("U:/music/separated/htdemucs/a song/vocals.flac"));
+        assert!(stem("U:/music/separated/htdemucs_ft/a song.part/htdemucs_ft/drums.flac"));
+        assert!(stem("/music/separated/mdx_extra/a song/no_vocals.wav"));
+        assert!(!stem("/music/separated/a song.flac"));
+        assert!(!stem("/music/an album/other.flac"));
     }
 
     #[test]
@@ -371,10 +430,11 @@ mod tests {
         let (made, kept) = (root.join("made"), root.join("kept"));
         touch(&kept, &["vocals.flac", "no_vocals.flac"]);
         touch(&made, &["vocals.flac", "drums.flac", "bass.flac"]);
-        assert!(keep(&made, &kept).is_err());
+        assert!(keep(&made, &kept, "flac-1").is_err());
         assert!(stem_in(&kept, "drums").is_none() && stem_in(&kept, "no_vocals").is_some());
         touch(&made, &["other.flac"]);
-        keep(&made, &kept).unwrap();
+        keep(&made, &kept, "flac-1").unwrap();
+        assert!(are_of(&kept, "flac-1") && !are_of(&kept, "flac-2"));
         assert!(STEMS.iter().all(|name| stem_in(&kept, name).is_some()));
         assert!(stem_in(&kept, "no_vocals").is_none());
         let _ = fs::remove_dir_all(&root);
